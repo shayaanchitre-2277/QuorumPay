@@ -1,32 +1,195 @@
-"""Switch service — Phase 0 health stub."""
+"""Switch coordinator service — Phase 2 durable saga & outbox dispatcher."""
+
+from __future__ import annotations
 
 import os
+import sqlite3
+import threading
 import time
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from typing import Any
 
-from fastapi import FastAPI
+import httpx
+from fastapi import FastAPI, Header, HTTPException, Response
 from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
 
-STARTED_AT = time.monotonic()
-NODE_NAME = os.environ.get("NODE_NAME", "switch")
-MODE = os.environ.get("MODE", "resilient")
-
-app = FastAPI(title="payrecon-switch")
-app.add_middleware(
-    CORSMiddleware,
-    allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$",
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+from common.db import connect
+from common.models import (
+    AuditResponse,
+    HealthResponse,
+    PaymentRequest,
+    PaymentResponse,
 )
+from services.switch import lifecycle
+from services.switch.dispatcher import SwitchDispatcher
 
 
-@app.get("/health")
-def health() -> dict[str, object]:
-    return {
-        "status": "ok",
-        "service": "switch",
-        "node": NODE_NAME,
-        "mode": MODE,
-        "pid": os.getpid(),
-        "uptime": round(time.monotonic() - STARTED_AT, 3),
-    }
+class ReconApplyRequest(BaseModel):
+    txn_id: str
+    action: str
+    side: str | None = None
+    note: str | None = None
+
+
+def create_app(
+    *,
+    db_path: str | None = None,
+    node_name: str | None = None,
+    mode: str | None = None,
+    target_urls: dict[str, str] | None = None,
+    proxy_base_url: str | None = None,
+    http_client: httpx.AsyncClient | None = None,
+    deadline_seconds: float = lifecycle.DEFAULT_DEADLINE_SECONDS,
+    enable_dispatcher: bool = True,
+) -> FastAPI:
+    """Create a FastAPI switch app bound to a single SQLite database."""
+    resolved_node = node_name or os.environ.get("NODE_NAME", "switch")
+    resolved_mode = mode or os.environ.get("MODE", "resilient")
+    resolved_db = db_path or os.environ.get("DB_PATH", "/data/switch.db")
+    started_at = time.monotonic()
+
+    conn_lock = threading.Lock()
+    state: dict[str, sqlite3.Connection | None] = {"conn": None}
+
+    def get_conn() -> sqlite3.Connection:
+        with conn_lock:
+            conn = state["conn"]
+            if conn is None:
+                conn = connect(resolved_db)
+                lifecycle.init_switch_db(conn)
+                state["conn"] = conn
+            return conn
+
+    dispatcher = SwitchDispatcher(
+        get_conn,
+        target_urls=target_urls,
+        proxy_base_url=proxy_base_url,
+        http_client=http_client,
+    )
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        get_conn()
+        if enable_dispatcher:
+            await dispatcher.start()
+        try:
+            yield
+        finally:
+            if enable_dispatcher:
+                await dispatcher.stop()
+            with conn_lock:
+                conn = state["conn"]
+                if conn is not None:
+                    conn.close()
+                    state["conn"] = None
+
+    app = FastAPI(title="payrecon-switch", lifespan=lifespan)
+    app.state.get_conn = get_conn
+    app.state.dispatcher = dispatcher
+
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$",
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+    @app.get("/health", response_model=HealthResponse)
+    def health() -> dict[str, Any]:
+        return {
+            "status": "ok",
+            "service": "switch",
+            "node": resolved_node,
+            "mode": resolved_mode,
+            "pid": os.getpid(),
+            "uptime": round(time.monotonic() - started_at, 3),
+        }
+
+    @app.post("/payments", response_model=PaymentResponse, status_code=202)
+    def post_payments(
+        req: PaymentRequest,
+        response: Response,
+        idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    ) -> dict[str, Any]:
+        if not idempotency_key or not idempotency_key.strip():
+            raise HTTPException(
+                status_code=422,
+                detail="Idempotency-Key header is required",
+            )
+        try:
+            payment, created = lifecycle.create_payment(
+                get_conn(),
+                kind=req.kind,
+                debit_node=req.debit_node,
+                debit_account=req.debit_account,
+                credit_node=req.credit_node,
+                credit_account=req.credit_account,
+                amount_paise=req.amount_paise,
+                client_id=req.client_id,
+                idem_key=idempotency_key.strip(),
+                client_ref=req.client_ref,
+                original_txn_id=req.original_txn_id,
+                deadline_seconds=deadline_seconds,
+            )
+        except lifecycle.IdempotencyConflictError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+        if created:
+            response.status_code = 202
+            dispatcher.wake()
+        else:
+            response.status_code = 200
+        return payment
+
+    @app.get("/payments", response_model=list[PaymentResponse])
+    def get_payments() -> list[dict[str, Any]]:
+        return lifecycle.list_payments(get_conn())
+
+    @app.get("/payments/{txn_id}", response_model=PaymentResponse)
+    def get_payment(txn_id: str) -> dict[str, Any]:
+        try:
+            return lifecycle.get_payment(get_conn(), txn_id)
+        except lifecycle.NotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.get("/audit", response_model=AuditResponse)
+    def get_audit() -> dict[str, Any]:
+        return lifecycle.get_audit_report(get_conn())
+
+    @app.get("/snapshot")
+    def get_snapshot() -> dict[str, Any]:
+        return lifecycle.get_snapshot(get_conn(), node_name=resolved_node)
+
+    @app.post("/internal/redrive/{txn_id}")
+    def internal_redrive(txn_id: str) -> dict[str, Any]:
+        try:
+            result = lifecycle.redrive_txn(get_conn(), txn_id)
+        except lifecycle.NotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        dispatcher.wake()
+        return result
+
+    @app.post("/internal/apply-recon")
+    def internal_apply_recon(req: ReconApplyRequest) -> dict[str, Any]:
+        try:
+            result = lifecycle.apply_recon_action(
+                get_conn(),
+                txn_id=req.txn_id,
+                action=req.action,
+                side=req.side,
+                note=req.note,
+            )
+        except lifecycle.NotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        dispatcher.wake()
+        return result
+
+    return app
+
+
+app = create_app()
