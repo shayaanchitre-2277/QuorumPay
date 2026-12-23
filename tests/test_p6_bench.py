@@ -139,3 +139,97 @@ def test_metrics_formulas_detect_duplicates_and_imbalance(tmp_path: Path) -> Non
     assert m["balance_discrepancy_paise"] == 10_000
     assert m["cross_ledger_imbalance_paise"] == 10_000
     assert m["invariants_ok"] is False
+
+
+def test_naive_replay_payload_identity() -> None:
+    """Every is_replay=True intent must carry byte-identical payload and Idempotency-Key."""
+    import json
+
+    intents = generate_payments(seed=1, count=60, replay_rate=0.2, tag="replay-id")
+    originals: dict[str, tuple[str, str]] = {}
+    replays_checked = 0
+
+    for it in intents:
+        payload = json.dumps(
+            {
+                "debit_node": "issuer",
+                "debit_account": it.debit_account,
+                "credit_node": "acquirer",
+                "credit_account": it.credit_account,
+                "amount_paise": it.amount_paise,
+                "client_id": it.client_id,
+                "client_ref": it.client_ref,
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+        if not it.is_replay:
+            originals[it.client_ref] = (it.idem_key, payload)
+        else:
+            assert it.client_ref in originals
+            orig_key, orig_payload = originals[it.client_ref]
+            assert it.idem_key == orig_key
+            assert payload == orig_payload
+            replays_checked += 1
+
+    assert replays_checked > 0
+
+
+def test_format_payment_flags_and_anchor_ordering(tmp_path: Path) -> None:
+    from common.db import connect
+    from services.reconciler.app import _check_and_record_anchor, _init_recon_db
+    from services.switch import lifecycle
+
+    # 1) format_payment semantic flags for REVERSED
+    s_conn = connect(tmp_path / "sw_flags.db")
+    try:
+        lifecycle.init_switch_db(s_conn)
+        txn_id = str(uuid.uuid4())
+        now = "2026-12-23T00:00:00Z"
+        s_conn.execute(
+            """
+            INSERT INTO transactions(
+              txn_id, kind, original_txn_id, client_id, client_ref,
+              debit_node, debit_account, credit_node, credit_account,
+              amount_paise, state, decision, debit_vote, credit_vote,
+              debit_ack, credit_ack, sent_any, review_status, fail_reason,
+              version, deadline_at, created_at, updated_at
+            )
+            VALUES (?, 'PAYMENT', NULL, 'c1', 'r1',
+                    'issuer', 'cust-01', 'acquirer', 'merch-01',
+                    1000, 'REVERSED', 'COMMIT', 'PREPARED', 'PREPARED',
+                    1, 1, 1, 'NONE', NULL,
+                    0, ?, ?, ?)
+            """,
+            (txn_id, now, now, now),
+        )
+        row = s_conn.execute(
+            "SELECT * FROM transactions WHERE txn_id = ?", (txn_id,)
+        ).fetchone()
+        formatted = lifecycle.format_payment(row)
+        assert formatted["settled"] is False
+        assert formatted["reversed"] is True
+        assert formatted["terminal"] is True
+    finally:
+        s_conn.close()
+
+    # 2) chain_anchors orders by seq DESC (not insertion rowid DESC)
+    r_conn = connect(tmp_path / "recon_anchors.db")
+    try:
+        _init_recon_db(r_conn)
+        # Insert higher seq FIRST, lower seq SECOND so rowid order != seq order
+        r_conn.execute(
+            "INSERT INTO chain_anchors(run_id, node, seq, hash) VALUES ('run-1', 'issuer', 10, ?)",
+            ("a" * 64,),
+        )
+        r_conn.execute(
+            "INSERT INTO chain_anchors(run_id, node, seq, hash) VALUES ('run-2', 'issuer', 5, ?)",
+            ("b" * 64,),
+        )
+        # Comparing seq=9 must detect rollback against anchored seq=10 (not seq=5!)
+        ok, err = _check_and_record_anchor(
+            r_conn, run_id="run-3", node="issuer", seq=9, head_hash="c" * 64
+        )
+        assert ok is False and err is not None and "10" in err
+    finally:
+        r_conn.close()

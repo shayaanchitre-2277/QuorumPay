@@ -3,6 +3,9 @@
 Opens switch.db, issuer.db, and acquirer.db directly in read-only mode with
 ``PRAGMA query_only=ON`` and ``busy_timeout=10000`` without calling service APIs
 or writing a single byte.
+
+Requires read access to -wal and -shm files; on WSL2 keep .local_data/ on the
+native ext4 filesystem.
 """
 
 from __future__ import annotations
@@ -68,36 +71,47 @@ def _check_bank_i1_i2_i3(conn: sqlite3.Connection, bank_name: str) -> dict[str, 
                 }
             )
 
-        prepared_debits = int(
-            conn.execute(
-                """
-                SELECT COALESCE(SUM(amount_paise), 0)
-                FROM ops
-                WHERE account_id = ? AND side = 'DEBIT' AND status = 'PREPARED'
-                """,
-                (acct_id,),
-            ).fetchone()[0]
-        )
-        if held != prepared_debits:
-            i3_violations.append(
-                {
-                    "bank": bank_name,
-                    "account_id": acct_id,
-                    "kind": "held_mismatch",
-                    "held_paise": held,
-                    "prepared_debits_paise": prepared_debits,
-                }
+        if acct_type == "CLEARING":
+            if held != 0:
+                i3_violations.append(
+                    {
+                        "bank": bank_name,
+                        "account_id": acct_id,
+                        "kind": "clearing_nonzero_hold",
+                        "held_paise": held,
+                    }
+                )
+        else:
+            prepared_debits = int(
+                conn.execute(
+                    """
+                    SELECT COALESCE(SUM(amount_paise), 0)
+                    FROM ops
+                    WHERE account_id = ? AND side = 'DEBIT' AND status = 'PREPARED'
+                    """,
+                    (acct_id,),
+                ).fetchone()[0]
             )
-        if acct_type != "CLEARING" and (balance - held) < 0:
-            i3_violations.append(
-                {
-                    "bank": bank_name,
-                    "account_id": acct_id,
-                    "kind": "negative_available",
-                    "balance_paise": balance,
-                    "held_paise": held,
-                }
-            )
+            if held != prepared_debits:
+                i3_violations.append(
+                    {
+                        "bank": bank_name,
+                        "account_id": acct_id,
+                        "kind": "held_mismatch",
+                        "held_paise": held,
+                        "prepared_debits_paise": prepared_debits,
+                    }
+                )
+            if (balance - held) < 0:
+                i3_violations.append(
+                    {
+                        "bank": bank_name,
+                        "account_id": acct_id,
+                        "kind": "negative_available",
+                        "balance_paise": balance,
+                        "held_paise": held,
+                    }
+                )
 
     clearing_row = conn.execute(
         "SELECT balance_paise FROM accounts WHERE account_id = 'CLEARING'"

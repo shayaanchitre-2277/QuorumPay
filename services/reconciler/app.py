@@ -134,7 +134,7 @@ def _check_and_record_anchor(
     head_hash: str,
 ) -> tuple[bool, str | None]:
     prev = conn.execute(
-        "SELECT seq, hash FROM chain_anchors WHERE node = ? ORDER BY rowid DESC LIMIT 1",
+        "SELECT seq, hash FROM chain_anchors WHERE node = ? ORDER BY seq DESC LIMIT 1",
         (node,),
     ).fetchone()
     if prev is not None:
@@ -791,7 +791,7 @@ def create_app(
     @app.get("/reconcile/anchors")
     def get_anchors() -> list[dict[str, Any]]:
         rows = get_conn().execute(
-            "SELECT * FROM chain_anchors ORDER BY rowid DESC LIMIT 100"
+            "SELECT * FROM chain_anchors ORDER BY seq DESC LIMIT 100"
         ).fetchall()
         return [dict(r) for r in rows]
 

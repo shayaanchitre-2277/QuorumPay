@@ -79,6 +79,8 @@ class PaymentResponse(BaseModel):
     kind: PaymentKind
     state: TxnState
     settled: bool
+    reversed: bool = False
+    terminal: bool = False
     decision: Decision | None = None
     debit_node: str
     debit_account: str

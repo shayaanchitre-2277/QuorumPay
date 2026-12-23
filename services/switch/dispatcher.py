@@ -19,6 +19,8 @@ MAX_ATTEMPTS = len(BACKOFF_SCHEDULE_SECONDS)
 POLL_INTERVAL_SECONDS = 0.05
 DEADLINE_SWEEP_INTERVAL_SECONDS = 0.5
 REQUEST_TIMEOUT_SECONDS = 2.0
+PARKED_REDRIVE_INTERVAL_S = float(os.environ.get("PARKED_REDRIVE_INTERVAL_S", "60.0"))
+PARKED_MAX_AGE_S = float(os.environ.get("PARKED_MAX_AGE_S", "3600.0"))
 
 
 def build_default_target_urls() -> dict[str, str]:
@@ -243,6 +245,7 @@ class SwitchDispatcher:
     async def _run_loop(self) -> None:
         loop = asyncio.get_running_loop()
         next_sweep = loop.time() + DEADLINE_SWEEP_INTERVAL_SECONDS
+        next_parked_sweep = loop.time() + PARKED_REDRIVE_INTERVAL_S
         async with httpx.AsyncClient(timeout=self._request_timeout) as own_client:
             client = self._external_client or own_client
             while not self._stop_event.is_set():
@@ -259,6 +262,13 @@ class SwitchDispatcher:
                     if now >= next_sweep:
                         lifecycle.sweep_expired_deadlines(self._get_conn())
                         next_sweep = now + DEADLINE_SWEEP_INTERVAL_SECONDS
+                    if now >= next_parked_sweep:
+                        lifecycle.sweep_parked_outbox(
+                            self._get_conn(),
+                            interval_s=PARKED_REDRIVE_INTERVAL_S,
+                            max_age_s=PARKED_MAX_AGE_S,
+                        )
+                        next_parked_sweep = now + PARKED_REDRIVE_INTERVAL_S
                 except Exception as exc:  # noqa: BLE001
                     print(f"[switch-dispatcher] error: {exc}", flush=True)
                     sent = 0

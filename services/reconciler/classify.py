@@ -325,10 +325,14 @@ def check_bank_snapshot_invariants(snapshot: dict[str, Any]) -> tuple[bool, list
         expected_bal = opening + entry_sum_by_acct.get(aid, 0)
         if bal != expected_bal:
             errors.append(f"I2 violated on {aid}: {bal} != {expected_bal}")
-        expected_held = prepared_debits_by_acct.get(aid, 0)
-        if held != expected_held:
-            errors.append(f"I3 held mismatch on {aid}: {held} != {expected_held}")
-        if acct.get("type") != "CLEARING" and (bal - held) < 0:
-            errors.append(f"I3 negative available on {aid}: {bal - held}")
+        if acct.get("type") == "CLEARING":
+            if held != 0:
+                errors.append(f"I3 clearing account {aid} has non-zero hold: {held}")
+        else:
+            expected_held = prepared_debits_by_acct.get(aid, 0)
+            if held != expected_held:
+                errors.append(f"I3 held mismatch on {aid}: {held} != {expected_held}")
+            if (bal - held) < 0:
+                errors.append(f"I3 negative available on {aid}: {bal - held}")
 
     return len(errors) == 0, errors

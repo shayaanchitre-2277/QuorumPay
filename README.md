@@ -11,15 +11,17 @@ QuorumPay is a three-node payment saga (coordinator `switch`, `issuer` bank, and
 
 ---
 
-## 3-Command Docker Quickstart
+## Docker Quickstart
 
 No host Node.js or Python installation is required — the React + Vite Cockpit is built inside the Docker image via a multi-stage `node:20-alpine` → `python:3.11-slim` `Dockerfile`.
 
 ```bash
-git clone <YOUR_REPO_URL> quorumpay && cd quorumpay
+git clone https://github.com/shayaanchitre-2277/QuorumPay.git && cd QuorumPay
 docker compose up -d --build
 # Open http://localhost:8100/ in your browser
 ```
+
+*Wait ~5s after `docker compose up -d --build` (or watch the Cockpit **NodesPanel** turn green) before sending payments.*
 
 **No-Docker WSL2 / Linux fallback:**
 
@@ -59,7 +61,7 @@ Source: [`bench/results/benchmark_summary.csv`](bench/results/benchmark_summary.
 | Lost accepted records | `0.0` [`0.0`–`0.0`] | **`0.0`** [`0.0`–`0.0`] |
 | Stranded accepted | `20.0` [`20.0`–`20.0`] | **`0.0`** [`0.0`–`0.0`] |
 | Availability (≤ 3s response) | `96.67%` [`95.0%`–`98.33%`] | **`100.0%`** [`100.0%`–`100.0%`] |
-| Accept p50 / p95 (ms) | `964.12` / `2428.66` | **`40.81` / `71.03`** |
+| Accept p50 / p95 (ms) | `964.12` / `2428.66` | **`40.81` / `71.03`** *(resilient vs. naive: `40.81ms vs 964.12ms`)* |
 | Settle p50 / p95 (ms) | `892.36` / `2359.63` | `20709.81` / `49191.39` *(cost of holding under partition)* |
 | Throughput TPS (terminal / confirmed) | `2.19` / `1.46` | `1.13` / `0.66` *(cost of durable 2PC + outbox)* |
 

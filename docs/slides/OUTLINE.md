@@ -36,6 +36,7 @@
 
 ### Slide 7 — Fair Benchmark Results (Real Data)
 - **Visual:** Embed [`../../bench/results/comparison_faults.png`](../../bench/results/comparison_faults.png) (left) and [`../../bench/results/comparison_latency.png`](../../bench/results/comparison_latency.png) (right).
+- **Framing note:** *"Naive is intentionally a strong, non-strawman baseline (retaining SQLite WAL, `synchronous=FULL`, and atomic conditional debit checks); the measured delta isolates the exact marginal value of idempotency, transactional outbox, 2PC holds, and deterministic reconciliation."*
 - **Bottom strip (MIXED 3-seed median):**
   - Dup Debits: `13.0 → 0.0` · Dup Credits: `7.0 → 0.0` · Balance Disc: `₹1,230.00 → ₹0.00` · Stranded: `20.0 → 0.0` · Avail (≤3s): `96.67% → 100.0%`
   - **Honest trade-off:** TPS `2.19 → 1.13` · Settle p50 `892ms → 20.7s` (durable 2PC + waiting under partition).

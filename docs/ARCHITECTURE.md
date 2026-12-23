@@ -126,6 +126,12 @@ sequenceDiagram
 
 ---
 
+## Reconciler Snapshot Consistency Model
+
+The reconciler does **not** use a global cross-node snapshot lock or distributed transaction. Instead, it reads per-node read-committed snapshots in strict **bank-first order** (`issuer` and `acquirer` before `switch`). Because `switch` sends a `commit` only after its `decision='COMMIT'` row is durably committed, this order prevents falsely observing a valid commit without its corresponding decision. To avoid flagging normal in-flight payments during concurrent execution, non-terminal transactions younger than `grace_s=5.0` are skipped (except impossible contradictions), and any new escalation must appear in **2 consecutive identical scans** before transitioning to `UNRESOLVED_MANUAL_REVIEW`.
+
+---
+
 ## CAP & Consistency Trade-offs
 
 | Decision | Benefit | Cost Accepted |

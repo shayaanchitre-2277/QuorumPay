@@ -49,8 +49,11 @@ def iso_after(seconds: float) -> str:
 def format_payment(row: sqlite3.Row) -> dict[str, Any]:
     """Serialize a transaction row for public API responses.
 
-    ``settled`` is strictly ``True`` only when ``state == 'CONFIRMED'``.
-    A ``PENDING`` row with ``decision == 'COMMIT'`` must return ``settled=False``.
+    ``settled`` means *currently settled and unreversed* (strictly ``True`` only
+    when ``state == 'CONFIRMED'``). A ``PENDING`` row with ``decision == 'COMMIT'``
+    must return ``settled=False``, and a ``REVERSED`` row returns
+    ``settled=False, reversed=True, terminal=True``. Clients must check
+    ``state``/``terminal``/``reversed`` and reuse ``Idempotency-Key`` on retries.
     """
     state = str(row["state"])
     return {
@@ -58,6 +61,8 @@ def format_payment(row: sqlite3.Row) -> dict[str, Any]:
         "kind": str(row["kind"]),
         "state": state,
         "settled": state == "CONFIRMED",
+        "reversed": state == "REVERSED",
+        "terminal": state in ("CONFIRMED", "FAILED", "REVERSED"),
         "decision": row["decision"],
         "debit_node": str(row["debit_node"]),
         "debit_account": str(row["debit_account"]),
@@ -637,6 +642,39 @@ def record_retry_or_park(
             (attempts, next_attempt_at, error, outbox_id),
         )
         return "PENDING"
+
+
+def sweep_parked_outbox(
+    conn: sqlite3.Connection,
+    *,
+    interval_s: float = 60.0,
+    max_age_s: float = 3600.0,
+) -> int:
+    """Re-enqueue eligible PARKED outbox rows for bounded autonomous recovery.
+
+    Skips any transaction flagged for manual review (only re-drives rows where
+    ``review_status`` is NULL or ``'NONE'``) and ignores transactions older than
+    ``max_age_s``.
+    """
+    now = utc_now_iso()
+    cutoff_retry = iso_after(-interval_s)
+    cutoff_age = iso_after(-max_age_s)
+    with write_tx(conn):
+        cur = conn.execute(
+            """
+            UPDATE outbox
+            SET status = 'PENDING', attempts = 0, next_attempt_at = ?
+            WHERE status = 'PARKED'
+              AND next_attempt_at <= ?
+              AND txn_id IN (
+                SELECT txn_id FROM transactions
+                WHERE created_at >= ?
+                  AND (review_status IS NULL OR review_status = 'NONE')
+              )
+            """,
+            (now, cutoff_retry, cutoff_age),
+        )
+        return int(cur.rowcount)
 
 
 def sweep_expired_deadlines(conn: sqlite3.Connection) -> list[str]:

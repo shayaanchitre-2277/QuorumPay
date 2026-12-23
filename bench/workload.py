@@ -13,7 +13,10 @@ import httpx
 
 @dataclass(frozen=True)
 class PaymentIntent:
-    """One logical payment intent (or client replay sharing client_ref & idem_key)."""
+    """One logical payment intent (or client replay sharing client_ref & idem_key).
+
+    ``is_replay`` is a driver-side measurement label and is never sent to the switch.
+    """
 
     seq: int
     client_ref: str

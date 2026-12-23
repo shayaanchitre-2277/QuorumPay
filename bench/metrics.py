@@ -2,6 +2,10 @@
 
 Never trusts service-reported totals. Opens switch.db, issuer.db, acquirer.db,
 and reconciler.db with ``PRAGMA query_only=ON``.
+
+Note on I4 clearing identity: whenever I1 holds on each bank (every ledger
+sums to zero), ``issuer CLEARING + acquirer CLEARING`` equals
+``-(sum of all non-CLEARING customer/merchant deltas)``.
 """
 
 from __future__ import annotations

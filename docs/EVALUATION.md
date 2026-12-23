@@ -8,6 +8,8 @@ Claim scope: **zero duplicate effects and zero unexplained discrepancy after con
 
 ## Fair, Non-Strawman Baseline Design
 
+*Naive is intentionally a strong, non-strawman baseline (retaining SQLite WAL, `synchronous=FULL`, and atomic conditional debit checks); the measured delta isolates the exact marginal value of idempotency, transactional outbox, 2PC holds, and deterministic reconciliation.*
+
 To avoid comparing against a broken strawman, `MODE=naive` and `MODE=resilient` keep these mechanics **identical**:
 
 - SQLite `WAL` mode, `synchronous=FULL`, `busy_timeout=10000`, `foreign_keys=ON`, and per-process `write_tx` locking.
