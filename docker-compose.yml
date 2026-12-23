@@ -82,7 +82,10 @@ services:
       NODE_NAME: reconciler
       APP_PORT: "8004"
       DB_PATH: /data/reconciler.db
+      CHAOS_PROXY_URL: http://chaos:8100
       MODE: ${MODE:-resilient}
+    depends_on:
+      - chaos
     ports:
       - "8004:8004"
     volumes:

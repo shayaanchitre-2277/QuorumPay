@@ -529,6 +529,34 @@ def record_final_ack(
             },
             ts=now,
         )
+
+        # Atomic reversal completion: when a REVERSAL reaches CONFIRMED,
+        # transition its original PAYMENT CONFIRMED -> REVERSED in the SAME write_tx.
+        if (
+            new_state == "CONFIRMED"
+            and str(row["kind"]) == "REVERSAL"
+            and row["original_txn_id"] is not None
+        ):
+            orig_id = str(row["original_txn_id"])
+            orig_row = conn.execute(
+                "SELECT * FROM transactions WHERE txn_id = ?", (orig_id,)
+            ).fetchone()
+            if orig_row is not None and str(orig_row["state"]) == "CONFIRMED":
+                _update_txn_locked(
+                    conn,
+                    orig_row,
+                    new_state="REVERSED",
+                    fields={},
+                    now=now,
+                )
+                append_audit(
+                    conn,
+                    txn_id=orig_id,
+                    event="TXN_REVERSED",
+                    detail={"reversal_txn_id": txn_id},
+                    ts=now,
+                )
+
         updated = conn.execute(
             "SELECT * FROM transactions WHERE txn_id = ?", (txn_id,)
         ).fetchone()
@@ -768,6 +796,224 @@ def redrive_txn(conn: sqlite3.Connection, txn_id: str) -> dict[str, Any]:
         return {"txn_id": txn_id, "requeued": requeued, "payment": format_payment(row)}
 
 
+def create_reversal(
+    conn: sqlite3.Connection,
+    *,
+    original_txn_id: str,
+    client_id: str,
+    idem_key: str,
+    client_ref: str | None = None,
+    deadline_seconds: float = DEFAULT_DEADLINE_SECONDS,
+) -> tuple[dict[str, Any], bool]:
+    """Create a compensating REVERSAL with swapped roles for a CONFIRMED payment."""
+    if not idem_key:
+        raise ValueError("Idempotency-Key must be non-empty")
+
+    now = utc_now_iso()
+    deadline_at = iso_after(deadline_seconds)
+
+    with write_tx(conn):
+        orig = conn.execute(
+            "SELECT * FROM transactions WHERE txn_id = ?", (original_txn_id,)
+        ).fetchone()
+        if orig is None:
+            raise NotFoundError(f"transaction {original_txn_id} not found")
+
+        # Swap roles: debit original credit side, credit original debit side.
+        debit_node = str(orig["credit_node"])
+        debit_account = str(orig["credit_account"])
+        credit_node = str(orig["debit_node"])
+        credit_account = str(orig["debit_account"])
+        amount_paise = int(orig["amount_paise"])
+
+        request_hash = compute_request_hash(
+            kind="REVERSAL",
+            debit_node=debit_node,
+            debit_account=debit_account,
+            credit_node=credit_node,
+            credit_account=credit_account,
+            amount_paise=amount_paise,
+        )
+
+        existing_key = conn.execute(
+            "SELECT request_hash, txn_id FROM idempotency_keys "
+            "WHERE client_id = ? AND idem_key = ?",
+            (client_id, idem_key),
+        ).fetchone()
+        if existing_key is not None:
+            if str(existing_key["request_hash"]) != request_hash:
+                raise IdempotencyConflictError(
+                    f"idempotency key '{idem_key}' already used with a different payload"
+                )
+            existing_txn = conn.execute(
+                "SELECT * FROM transactions WHERE txn_id = ?",
+                (str(existing_key["txn_id"]),),
+            ).fetchone()
+            assert existing_txn is not None
+            return format_payment(existing_txn), False
+
+        if str(orig["kind"]) != "PAYMENT":
+            raise IllegalTransitionError("cannot reverse a REVERSAL transaction")
+        if str(orig["state"]) != "CONFIRMED":
+            raise IllegalTransitionError(
+                f"only CONFIRMED payments can be reversed (current state={orig['state']})"
+            )
+
+        txn_id = str(uuid.uuid4())
+        try:
+            conn.execute(
+                """
+                INSERT INTO transactions(
+                  txn_id, kind, original_txn_id, client_id, client_ref,
+                  debit_node, debit_account, credit_node, credit_account,
+                  amount_paise, state, decision, debit_vote, credit_vote,
+                  debit_ack, credit_ack, sent_any, review_status, fail_reason,
+                  version, deadline_at, created_at, updated_at
+                )
+                VALUES (?, 'REVERSAL', ?, ?, ?, ?, ?, ?, ?, ?, 'INITIATED', NULL, NULL, NULL,
+                        0, 0, 0, 'NONE', NULL, 0, ?, ?, ?)
+                """,
+                (
+                    txn_id,
+                    original_txn_id,
+                    client_id,
+                    client_ref or f"rev-{original_txn_id[:8]}",
+                    debit_node,
+                    debit_account,
+                    credit_node,
+                    credit_account,
+                    amount_paise,
+                    deadline_at,
+                    now,
+                    now,
+                ),
+            )
+        except sqlite3.IntegrityError as exc:
+            raise IllegalTransitionError(
+                f"a live reversal already exists for transaction {original_txn_id}"
+            ) from exc
+
+        conn.execute(
+            """
+            INSERT INTO idempotency_keys(client_id, idem_key, request_hash, txn_id, created_at)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (client_id, idem_key, request_hash, txn_id, now),
+        )
+        _enqueue_outbox(
+            conn,
+            txn_id=txn_id,
+            target=debit_node,
+            verb="prepare",
+            payload={
+                "txn_id": txn_id,
+                "side": "DEBIT",
+                "account_id": debit_account,
+                "amount_paise": amount_paise,
+                "request_hash": request_hash,
+            },
+            next_attempt_at=now,
+        )
+        _enqueue_outbox(
+            conn,
+            txn_id=txn_id,
+            target=credit_node,
+            verb="prepare",
+            payload={
+                "txn_id": txn_id,
+                "side": "CREDIT",
+                "account_id": credit_account,
+                "amount_paise": amount_paise,
+                "request_hash": request_hash,
+            },
+            next_attempt_at=now,
+        )
+        append_audit(
+            conn,
+            txn_id=txn_id,
+            event="REVERSAL_ACCEPTED",
+            detail={
+                "original_txn_id": original_txn_id,
+                "client_id": client_id,
+                "idem_key": idem_key,
+                "debit_node": debit_node,
+                "debit_account": debit_account,
+                "credit_node": credit_node,
+                "credit_account": credit_account,
+                "amount_paise": amount_paise,
+            },
+            ts=now,
+        )
+        txn_row = conn.execute(
+            "SELECT * FROM transactions WHERE txn_id = ?", (txn_id,)
+        ).fetchone()
+        assert txn_row is not None
+        return format_payment(txn_row), True
+
+
+def flag_review(
+    conn: sqlite3.Connection, txn_id: str, *, note: str | None = None
+) -> dict[str, Any]:
+    """Overlay UNRESOLVED_MANUAL_REVIEW flag without changing lifecycle state or moving money."""
+    now = utc_now_iso()
+    with write_tx(conn):
+        row = conn.execute(
+            "SELECT * FROM transactions WHERE txn_id = ?", (txn_id,)
+        ).fetchone()
+        if row is None:
+            raise NotFoundError(f"transaction {txn_id} not found")
+        if str(row["review_status"]) != "ACKNOWLEDGED":
+            _update_txn_locked(
+                conn,
+                row,
+                fields={"review_status": "UNRESOLVED_MANUAL_REVIEW"},
+                now=now,
+            )
+            append_audit(
+                conn,
+                txn_id=txn_id,
+                event="RECON_ESCALATED",
+                detail={"note": note},
+                ts=now,
+            )
+        updated = conn.execute(
+            "SELECT * FROM transactions WHERE txn_id = ?", (txn_id,)
+        ).fetchone()
+        assert updated is not None
+        return format_payment(updated)
+
+
+def acknowledge_review(
+    conn: sqlite3.Connection, txn_id: str, *, note: str | None = None
+) -> dict[str, Any]:
+    """Mark a flagged transaction ACKNOWLEDGED without moving money."""
+    now = utc_now_iso()
+    with write_tx(conn):
+        row = conn.execute(
+            "SELECT * FROM transactions WHERE txn_id = ?", (txn_id,)
+        ).fetchone()
+        if row is None:
+            raise NotFoundError(f"transaction {txn_id} not found")
+        _update_txn_locked(
+            conn,
+            row,
+            fields={"review_status": "ACKNOWLEDGED"},
+            now=now,
+        )
+        append_audit(
+            conn,
+            txn_id=txn_id,
+            event="RECON_ACKNOWLEDGED",
+            detail={"note": note},
+            ts=now,
+        )
+        updated = conn.execute(
+            "SELECT * FROM transactions WHERE txn_id = ?", (txn_id,)
+        ).fetchone()
+        assert updated is not None
+        return format_payment(updated)
+
+
 def apply_recon_action(
     conn: sqlite3.Connection,
     *,
@@ -779,6 +1025,11 @@ def apply_recon_action(
     """Apply a reconciliation repair action through guarded, idempotent paths."""
     if action in ("redrive_commit", "redrive_abort"):
         return redrive_txn(conn, txn_id)
+
+    if action == "record_acks_confirm":
+        record_final_ack(conn, txn_id=txn_id, side="DEBIT", verb="commit")
+        payment = record_final_ack(conn, txn_id=txn_id, side="CREDIT", verb="commit")
+        return {"txn_id": txn_id, "action": action, "payment": payment}
 
     if action == "record_ack":
         if side not in ("DEBIT", "CREDIT"):
@@ -837,30 +1088,14 @@ def apply_recon_action(
             return {"txn_id": txn_id, "action": action, "payment": format_payment(updated)}
 
     if action == "flag_review":
-        with write_tx(conn):
-            row = conn.execute(
-                "SELECT * FROM transactions WHERE txn_id = ?", (txn_id,)
-            ).fetchone()
-            if row is None:
-                raise NotFoundError(f"transaction {txn_id} not found")
-            _update_txn_locked(
-                conn,
-                row,
-                fields={"review_status": "UNRESOLVED_MANUAL_REVIEW"},
-                now=now,
-            )
-            append_audit(
-                conn,
-                txn_id=txn_id,
-                event="RECON_ESCALATED",
-                detail={"note": note},
-                ts=now,
-            )
-            updated = conn.execute(
-                "SELECT * FROM transactions WHERE txn_id = ?", (txn_id,)
-            ).fetchone()
-            assert updated is not None
-            return {"txn_id": txn_id, "action": action, "payment": format_payment(updated)}
+        return {"txn_id": txn_id, "action": action, "payment": flag_review(conn, txn_id, note=note)}
+
+    if action == "acknowledge_review":
+        return {
+            "txn_id": txn_id,
+            "action": action,
+            "payment": acknowledge_review(conn, txn_id, note=note),
+        }
 
     raise ValueError(f"unsupported recon action: {action}")
 

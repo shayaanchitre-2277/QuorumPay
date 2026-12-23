@@ -37,6 +37,15 @@ class SwitchCrashPointRequest(BaseModel):
     point: Literal["after_decision_before_dispatch", "none"]
 
 
+class ReversalRequest(BaseModel):
+    client_id: str = "default"
+    client_ref: str | None = None
+
+
+class FlagReviewRequest(BaseModel):
+    note: str | None = None
+
+
 def create_app(
     *,
     db_path: str | None = None,
@@ -169,6 +178,41 @@ def create_app(
         except lifecycle.NotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
+    @app.post("/payments/{txn_id}/reverse", response_model=PaymentResponse, status_code=202)
+    def post_reverse_payment(
+        txn_id: str,
+        response: Response,
+        req: ReversalRequest | None = None,
+        idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    ) -> dict[str, Any]:
+        if not idempotency_key or not idempotency_key.strip():
+            raise HTTPException(
+                status_code=422, detail="Idempotency-Key header is required"
+            )
+        body = req or ReversalRequest()
+        try:
+            reversal, created = lifecycle.create_reversal(
+                get_conn(),
+                original_txn_id=txn_id,
+                client_id=body.client_id,
+                idem_key=idempotency_key.strip(),
+                client_ref=body.client_ref,
+                deadline_seconds=deadline_seconds,
+            )
+        except lifecycle.NotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except lifecycle.IdempotencyConflictError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except lifecycle.IllegalTransitionError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+        if created:
+            response.status_code = 202
+            dispatcher.wake()
+        else:
+            response.status_code = 200
+        return reversal
+
     @app.get("/audit", response_model=AuditResponse)
     def get_audit() -> dict[str, Any]:
         return lifecycle.get_audit_report(get_conn())
@@ -202,6 +246,17 @@ def create_app(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         dispatcher.wake()
         return result
+
+    @app.post("/internal/flag-review/{txn_id}")
+    def internal_flag_review(
+        txn_id: str, req: FlagReviewRequest | None = None
+    ) -> dict[str, Any]:
+        try:
+            return lifecycle.flag_review(
+                get_conn(), txn_id, note=(req.note if req else None)
+            )
+        except lifecycle.NotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
 
     @app.post(
         "/_chaos/crashpoint",
