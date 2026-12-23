@@ -8,7 +8,7 @@ import threading
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from typing import Any
+from typing import Any, Literal
 
 import httpx
 from fastapi import FastAPI, Header, HTTPException, Response
@@ -33,6 +33,10 @@ class ReconApplyRequest(BaseModel):
     note: str | None = None
 
 
+class SwitchCrashPointRequest(BaseModel):
+    point: Literal["after_decision_before_dispatch", "none"]
+
+
 def create_app(
     *,
     db_path: str | None = None,
@@ -52,6 +56,15 @@ def create_app(
 
     conn_lock = threading.Lock()
     state: dict[str, sqlite3.Connection | None] = {"conn": None}
+    crash_lock = threading.Lock()
+    crash_state: dict[str, str] = {"point": "none"}
+
+    def consume_crashpoint(expected: str) -> bool:
+        with crash_lock:
+            if crash_state["point"] == expected:
+                crash_state["point"] = "none"
+                return True
+            return False
 
     def get_conn() -> sqlite3.Connection:
         with conn_lock:
@@ -67,6 +80,7 @@ def create_app(
         target_urls=target_urls,
         proxy_base_url=proxy_base_url,
         http_client=http_client,
+        crash_hook=consume_crashpoint,
     )
 
     @asynccontextmanager
@@ -188,6 +202,20 @@ def create_app(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         dispatcher.wake()
         return result
+
+    @app.post(
+        "/_chaos/crashpoint",
+        tags=["SIMULATION ONLY"],
+        summary="SIMULATION ONLY: arm one-shot process crash point",
+    )
+    def chaos_crashpoint(req: SwitchCrashPointRequest) -> dict[str, Any]:
+        with crash_lock:
+            crash_state["point"] = req.point
+        return {
+            "simulation_only": True,
+            "node": resolved_node,
+            "point": req.point,
+        }
 
     return app
 

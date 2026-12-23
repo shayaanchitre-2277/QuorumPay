@@ -7,6 +7,7 @@ import json
 import os
 import random
 import sqlite3
+import sys
 from typing import Callable
 
 import httpx
@@ -39,6 +40,7 @@ class SwitchDispatcher:
         http_client: httpx.AsyncClient | None = None,
         request_timeout: float = REQUEST_TIMEOUT_SECONDS,
         max_attempts: int = MAX_ATTEMPTS,
+        crash_hook: Callable[[str], bool] | None = None,
     ) -> None:
         self._get_conn = get_conn
         self._target_urls = {
@@ -53,6 +55,7 @@ class SwitchDispatcher:
         self._external_client = http_client
         self._request_timeout = request_timeout
         self._max_attempts = max_attempts
+        self._crash_hook = crash_hook
         self._task: asyncio.Task[None] | None = None
         self._stop_event = asyncio.Event()
         self._wake_event = asyncio.Event()
@@ -181,7 +184,7 @@ class SwitchDispatcher:
         if resp.status_code == 200:
             body = resp.json()
             if verb == "prepare":
-                lifecycle.record_prepare_result(
+                payment = lifecycle.record_prepare_result(
                     conn,
                     txn_id=txn_id,
                     side=side,
@@ -189,6 +192,19 @@ class SwitchDispatcher:
                     reason=body.get("reason"),
                     outbox_id=outbox_id,
                 )
+                if (
+                    payment.get("decision") == "COMMIT"
+                    and self._crash_hook is not None
+                    and self._crash_hook("after_decision_before_dispatch")
+                ):
+                    print(
+                        f"[switch] CHAOS CRASH after_decision_before_dispatch "
+                        f"txn_id={txn_id}",
+                        flush=True,
+                    )
+                    sys.stdout.flush()
+                    sys.stderr.flush()
+                    os._exit(137)
             else:
                 lifecycle.record_final_ack(
                     conn,

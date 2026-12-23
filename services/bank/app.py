@@ -4,14 +4,16 @@ from __future__ import annotations
 
 import os
 import sqlite3
+import sys
 import threading
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
 
 from common.db import connect
 from common.models import (
@@ -33,6 +35,10 @@ from common.models import (
 from services.bank import ledger
 
 
+class BankCrashPointRequest(BaseModel):
+    point: Literal["after_commit_before_reply", "none"]
+
+
 def create_app(
     *,
     db_path: str | None = None,
@@ -49,6 +55,15 @@ def create_app(
 
     conn_lock = threading.Lock()
     state: dict[str, sqlite3.Connection | None] = {"conn": None}
+    crash_lock = threading.Lock()
+    crash_state: dict[str, str] = {"point": "none"}
+
+    def consume_crashpoint(expected: str) -> bool:
+        with crash_lock:
+            if crash_state["point"] == expected:
+                crash_state["point"] = "none"
+                return True
+            return False
 
     def get_conn() -> sqlite3.Connection:
         with conn_lock:
@@ -112,12 +127,24 @@ def create_app(
     @app.post("/internal/commit", response_model=CommitResponse)
     def internal_commit(req: CommitRequest) -> dict[str, Any]:
         try:
-            return ledger.commit(get_conn(), txn_id=req.txn_id)
+            result = ledger.commit(get_conn(), txn_id=req.txn_id)
         except ledger.BankConflictError as exc:
             raise HTTPException(
                 status_code=409,
                 detail={"code": exc.code, "message": exc.message},
             ) from exc
+        if not result.get("already_committed") and consume_crashpoint(
+            "after_commit_before_reply"
+        ):
+            print(
+                f"[bank:{resolved_node}] CHAOS CRASH after_commit_before_reply "
+                f"txn_id={req.txn_id}",
+                flush=True,
+            )
+            sys.stdout.flush()
+            sys.stderr.flush()
+            os._exit(137)
+        return result
 
     @app.post("/internal/abort", response_model=AbortResponse)
     def internal_abort(req: AbortRequest) -> dict[str, Any]:
@@ -173,6 +200,34 @@ def create_app(
             "inserted": inserted,
             "total_accounts": total,
         }
+
+    @app.post(
+        "/_chaos/crashpoint",
+        tags=["SIMULATION ONLY"],
+        summary="SIMULATION ONLY: arm one-shot process crash point",
+    )
+    def chaos_crashpoint(req: BankCrashPointRequest) -> dict[str, Any]:
+        with crash_lock:
+            crash_state["point"] = req.point
+        return {
+            "simulation_only": True,
+            "node": resolved_node,
+            "point": req.point,
+        }
+
+    @app.post(
+        "/_chaos/force-abort/{txn_id}",
+        tags=["SIMULATION ONLY"],
+        summary="SIMULATION ONLY: force-abort a PREPARED op for split-outcome tests",
+    )
+    def chaos_force_abort(txn_id: str) -> dict[str, Any]:
+        try:
+            return ledger.force_abort(get_conn(), txn_id=txn_id)
+        except ledger.BankConflictError as exc:
+            raise HTTPException(
+                status_code=409,
+                detail={"code": exc.code, "message": exc.message},
+            ) from exc
 
     return app
 

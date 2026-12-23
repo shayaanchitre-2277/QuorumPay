@@ -505,6 +505,77 @@ def abort(
         }
 
 
+def force_abort(
+    conn: sqlite3.Connection, *, txn_id: str, reason: str = "chaos_force_abort"
+) -> dict[str, Any]:
+    """SIMULATION ONLY: force a PREPARED op to ABORTED and release debit hold."""
+    now = utc_now_iso()
+    with write_tx(conn):
+        existing = conn.execute(
+            "SELECT * FROM ops WHERE txn_id = ?", (txn_id,)
+        ).fetchone()
+        if existing is None:
+            raise BankConflictError(
+                f"force-abort conflict: missing op for txn_id={txn_id}",
+                code="op_missing",
+            )
+        op_status = str(existing["status"])
+        if op_status != "PREPARED":
+            raise BankConflictError(
+                f"force-abort conflict: op is {op_status} for txn_id={txn_id}",
+                code=f"op_{op_status.lower()}",
+            )
+
+        side = str(existing["side"])
+        account_id = str(existing["account_id"])
+        amount_paise = int(existing["amount_paise"])
+
+        if side == "DEBIT":
+            cur = conn.execute(
+                """
+                UPDATE accounts
+                SET held_paise = held_paise - ?, version = version + 1
+                WHERE account_id = ? AND held_paise >= ?
+                """,
+                (amount_paise, account_id, amount_paise),
+            )
+            if cur.rowcount != 1:
+                raise BankConflictError(
+                    f"force-abort conflict: hold underflow for txn_id={txn_id}",
+                    code="hold_mismatch",
+                )
+
+        conn.execute(
+            """
+            UPDATE ops
+            SET status = 'ABORTED', reason = ?, updated_at = ?
+            WHERE txn_id = ? AND status = 'PREPARED'
+            """,
+            (reason, now, txn_id),
+        )
+        append_audit(
+            conn,
+            txn_id=txn_id,
+            event="CHAOS_FORCE_ABORT",
+            detail={
+                "side": side,
+                "account_id": account_id,
+                "amount_paise": amount_paise,
+                "reason": reason,
+            },
+            ts=now,
+        )
+        _, held, _ = _account_balances(conn, account_id)
+        return {
+            "simulation_only": True,
+            "txn_id": txn_id,
+            "status": "ABORTED",
+            "side": side,
+            "account_id": account_id,
+            "held_paise": held,
+        }
+
+
 def list_accounts(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     rows = conn.execute(
         "SELECT account_id, type, opening_paise, balance_paise, held_paise, status, version "
