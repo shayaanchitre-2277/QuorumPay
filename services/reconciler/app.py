@@ -581,6 +581,160 @@ def create_app(
             "discrepancies": current_discs,
         }
 
+    @app.get("/reconcile/invariants")
+    async def get_invariants() -> dict[str, Any]:
+        """Compute live I1-I5 + hash-chain status from bank-first snapshots via chaos proxy."""
+        snapshots: dict[str, dict[str, Any]] = {}
+        unreachable: list[str] = []
+        for node in ("issuer", "acquirer", "switch"):
+            try:
+                resp = await proxy_get(node, "snapshot")
+                if resp.status_code != 200:
+                    unreachable.append(node)
+                else:
+                    snapshots[node] = resp.json()
+            except Exception:  # noqa: BLE001
+                unreachable.append(node)
+
+        if unreachable:
+            return {
+                "ok": False,
+                "partial": True,
+                "unreachable_nodes": unreachable,
+                "invariants": None,
+            }
+
+        iss = snapshots["issuer"]
+        acq = snapshots["acquirer"]
+        sw = snapshots["switch"]
+
+        # I1
+        iss_sum = sum(int(e["amount_paise"]) for e in iss.get("ledger_entries", []))
+        acq_sum = sum(int(e["amount_paise"]) for e in acq.get("ledger_entries", []))
+        i1_ok = iss_sum == 0 and acq_sum == 0
+
+        # I2 & I3 (reuse pure snapshot checker)
+        iss_ok, iss_errs = check_bank_snapshot_invariants(iss)
+        acq_ok, acq_errs = check_bank_snapshot_invariants(acq)
+        i2_violations = [e for e in (iss_errs + acq_errs) if e.startswith("I2")]
+        i3_violations = [e for e in (iss_errs + acq_errs) if e.startswith("I3")]
+        i2_ok = len(i2_violations) == 0
+        i3_ok = len(i3_violations) == 0
+
+        # I4: clearing sum and exact half-committed delta
+        iss_clr = next(
+            (int(a["balance_paise"]) for a in iss.get("accounts", []) if a["account_id"] == "CLEARING"),
+            0,
+        )
+        acq_clr = next(
+            (int(a["balance_paise"]) for a in acq.get("accounts", []) if a["account_id"] == "CLEARING"),
+            0,
+        )
+        imbalance = iss_clr + acq_clr
+        iss_committed = {
+            str(o["txn_id"]): (str(o["side"]), int(o["amount_paise"]))
+            for o in iss.get("ops", [])
+            if o.get("status") == "COMMITTED"
+        }
+        acq_committed = {
+            str(o["txn_id"]): (str(o["side"]), int(o["amount_paise"]))
+            for o in acq.get("ops", [])
+            if o.get("status") == "COMMITTED"
+        }
+        half_committed: list[dict[str, Any]] = []
+        expected_delta = 0
+        for tid in sorted(set(iss_committed) ^ set(acq_committed)):
+            if tid in iss_committed:
+                side, amt = iss_committed[tid]
+                expected_delta += amt if side == "DEBIT" else -amt
+                half_committed.append(
+                    {"txn_id": tid, "committed_on": "issuer", "side": side, "amount_paise": amt}
+                )
+            else:
+                side, amt = acq_committed[tid]
+                expected_delta += amt if side == "DEBIT" else -amt
+                half_committed.append(
+                    {"txn_id": tid, "committed_on": "acquirer", "side": side, "amount_paise": amt}
+                )
+        i4_ok = imbalance == 0
+
+        # I5: CONFIRMED/REVERSED have 2 balanced rows on each bank; FAILED has 0
+        iss_entries_by_txn: dict[str, list[dict[str, Any]]] = {}
+        for e in iss.get("ledger_entries", []):
+            iss_entries_by_txn.setdefault(str(e["txn_id"]), []).append(e)
+        acq_entries_by_txn: dict[str, list[dict[str, Any]]] = {}
+        for e in acq.get("ledger_entries", []):
+            acq_entries_by_txn.setdefault(str(e["txn_id"]), []).append(e)
+
+        i5_violations: list[dict[str, Any]] = []
+        confirmed_checked = 0
+        failed_checked = 0
+        for t in sw.get("transactions", []):
+            tid = str(t["txn_id"])
+            st = str(t["state"])
+            i_rows = iss_entries_by_txn.get(tid, [])
+            a_rows = acq_entries_by_txn.get(tid, [])
+            i_tot = sum(int(e["amount_paise"]) for e in i_rows)
+            a_tot = sum(int(e["amount_paise"]) for e in a_rows)
+            if st in ("CONFIRMED", "REVERSED"):
+                confirmed_checked += 1
+                if len(i_rows) != 2 or len(a_rows) != 2 or i_tot != 0 or a_tot != 0:
+                    i5_violations.append(
+                        {
+                            "txn_id": tid,
+                            "state": st,
+                            "issuer_entries": len(i_rows),
+                            "acquirer_entries": len(a_rows),
+                        }
+                    )
+            elif st == "FAILED":
+                failed_checked += 1
+                if i_rows or a_rows:
+                    i5_violations.append(
+                        {
+                            "txn_id": tid,
+                            "state": st,
+                            "issuer_entries": len(i_rows),
+                            "acquirer_entries": len(a_rows),
+                        }
+                    )
+        i5_ok = len(i5_violations) == 0
+
+        chains = {
+            "switch": sw.get("audit_chain", {"valid": False}),
+            "issuer": iss.get("audit_chain", {"valid": False}),
+            "acquirer": acq.get("audit_chain", {"valid": False}),
+        }
+        chains_ok = all(bool(c.get("valid")) for c in chains.values())
+        overall_ok = i1_ok and i2_ok and i3_ok and i4_ok and i5_ok and chains_ok
+
+        return {
+            "ok": overall_ok,
+            "partial": False,
+            "unreachable_nodes": [],
+            "taken_at": utc_now_iso(),
+            "invariants": {
+                "I1": {"ok": i1_ok, "issuer_sum": iss_sum, "acquirer_sum": acq_sum},
+                "I2": {"ok": i2_ok, "violations": i2_violations},
+                "I3": {"ok": i3_ok, "violations": i3_violations},
+                "I4": {
+                    "ok": i4_ok,
+                    "issuer_clearing": iss_clr,
+                    "acquirer_clearing": acq_clr,
+                    "imbalance": imbalance,
+                    "expected_in_flight_delta": expected_delta,
+                    "half_committed_txns": half_committed,
+                },
+                "I5": {
+                    "ok": i5_ok,
+                    "confirmed_checked": confirmed_checked,
+                    "failed_checked": failed_checked,
+                    "violations": i5_violations,
+                },
+                "audit_chains": chains,
+            },
+        }
+
     @app.get("/reconcile/runs")
     def get_runs() -> list[dict[str, Any]]:
         rows = get_conn().execute(

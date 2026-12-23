@@ -7,7 +7,10 @@ and forwards Cockpit UI requests without applying chaos rules.
 from __future__ import annotations
 
 import asyncio
+import csv
+import json
 import os
+import re
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -17,11 +20,25 @@ from typing import Any, Literal
 import httpx
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
-from fastapi.staticfiles import StaticFiles
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from services.chaos.rules import RuleEngine, extract_verb
+
+SAFE_PNG_RE = re.compile(r"^[A-Za-z0-9._-]+\.png$")
+RESERVED_PREFIXES = (
+    "to/",
+    "cockpit-api/",
+    "rules",
+    "schedule",
+    "events",
+    "bench-results",
+    "bench-charts",
+    "health",
+    "docs",
+    "openapi.json",
+    "redoc",
+)
 
 HOP_BY_HOP_HEADERS = frozenset(
     {
@@ -407,10 +424,75 @@ def create_app(
             )
         return _to_fastapi_response(resp)
 
-    # Static UI mount hook for Phase 7 (cockpit/dist).
-    dist_dir = static_dir or (Path(__file__).resolve().parents[2] / "cockpit" / "dist")
-    if dist_dir.is_dir():
-        app.mount("/", StaticFiles(directory=str(dist_dir), html=True), name="cockpit")
+    # --- Committed benchmark results & charts (read-only) ---
+    bench_dir = Path(__file__).resolve().parents[2] / "bench" / "results"
+
+    @app.get("/bench-results")
+    def get_bench_results() -> dict[str, Any]:
+        csv_path = bench_dir / "benchmark_summary.csv"
+        raw_path = bench_dir / "benchmark_raw.json"
+        if not csv_path.exists() and not raw_path.exists():
+            raise HTTPException(
+                status_code=404, detail="No benchmark results found in bench/results/"
+            )
+        summary_rows: list[dict[str, str]] = []
+        if csv_path.exists():
+            with csv_path.open("r", encoding="utf-8") as f:
+                summary_rows = list(csv.DictReader(f))
+        raw_data: dict[str, Any] | None = None
+        if raw_path.exists():
+            raw_data = json.loads(raw_path.read_text(encoding="utf-8"))
+        charts = sorted(
+            p.name for p in bench_dir.glob("*.png") if SAFE_PNG_RE.match(p.name)
+        )
+        return {
+            "available": True,
+            "summary": summary_rows,
+            "raw": raw_data,
+            "charts": charts,
+        }
+
+    @app.get("/bench-charts/{filename}")
+    def get_bench_chart(filename: str) -> Response:
+        if not SAFE_PNG_RE.match(filename):
+            raise HTTPException(status_code=400, detail="Invalid chart filename")
+        target = (bench_dir / filename).resolve()
+        if not target.is_file() or target.parent != bench_dir.resolve():
+            raise HTTPException(status_code=404, detail=f"Chart '{filename}' not found")
+        return FileResponse(str(target), media_type="image/png")
+
+    # Static SPA serving for Phase 7 (cockpit/dist), keeping API routes intact.
+    dist_dir = (
+        static_dir or (Path(__file__).resolve().parents[2] / "cockpit" / "dist")
+    ).resolve()
+
+    @app.get("/{full_path:path}", include_in_schema=False)
+    def serve_cockpit_spa(full_path: str) -> Response:
+        if any(
+            full_path == prefix or full_path.startswith(prefix)
+            for prefix in RESERVED_PREFIXES
+        ):
+            raise HTTPException(status_code=404, detail="Not found")
+        if not dist_dir.is_dir():
+            return JSONResponse(
+                status_code=200,
+                content={
+                    "service": "payrecon-chaos",
+                    "cockpit_built": False,
+                    "hint": "Build cockpit/dist to serve the QuorumPay UI here.",
+                },
+            )
+        if full_path:
+            candidate = (dist_dir / full_path).resolve()
+            if (
+                candidate.is_file()
+                and str(candidate).startswith(str(dist_dir))
+            ):
+                return FileResponse(str(candidate))
+        index_file = dist_dir / "index.html"
+        if index_file.is_file():
+            return FileResponse(str(index_file), media_type="text/html")
+        raise HTTPException(status_code=404, detail="index.html not found")
 
     return app
 
