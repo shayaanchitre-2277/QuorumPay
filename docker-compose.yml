@@ -113,7 +113,6 @@ services:
       - "8100:8100"
     volumes:
       - ./bench/results:/app/bench/results:ro
-      - ./cockpit/dist:/app/cockpit/dist:ro
     restart: unless-stopped
 
   tools:

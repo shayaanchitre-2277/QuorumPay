@@ -1,0 +1,10 @@
+.git
+.env
+*.db
+*.db-wal
+*.db-shm
+__pycache__
+.pytest_cache
+cockpit/node_modules
+cockpit/dist
+.local_data
