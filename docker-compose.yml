@@ -1,0 +1,110 @@
+services:
+  switch:
+    build: .
+    image: payrecon-backend:latest
+    container_name: payrecon-switch
+    command: ["python", "-m", "services.supervisor"]
+    environment:
+      NODE_NAME: switch
+      APP_MODULE: services.switch.app:app
+      APP_PORT: "8001"
+      CONTROL_PORT: "9001"
+      DB_PATH: /data/switch.db
+      MODE: ${MODE:-resilient}
+    ports:
+      - "8001:8001"
+      - "9001:9001"
+    volumes:
+      - switch_data:/data
+    restart: unless-stopped
+
+  issuer:
+    build: .
+    image: payrecon-backend:latest
+    container_name: payrecon-issuer
+    command: ["python", "-m", "services.supervisor"]
+    environment:
+      NODE_NAME: issuer
+      NODE_ROLE: ISSUER
+      APP_MODULE: services.bank.app:app
+      APP_PORT: "8002"
+      CONTROL_PORT: "9002"
+      DB_PATH: /data/issuer.db
+      MODE: ${MODE:-resilient}
+    ports:
+      - "8002:8002"
+      - "9002:9002"
+    volumes:
+      - issuer_data:/data
+    restart: unless-stopped
+
+  acquirer:
+    build: .
+    image: payrecon-backend:latest
+    container_name: payrecon-acquirer
+    command: ["python", "-m", "services.supervisor"]
+    environment:
+      NODE_NAME: acquirer
+      NODE_ROLE: ACQUIRER
+      APP_MODULE: services.bank.app:app
+      APP_PORT: "8003"
+      CONTROL_PORT: "9003"
+      DB_PATH: /data/acquirer.db
+      MODE: ${MODE:-resilient}
+    ports:
+      - "8003:8003"
+      - "9003:9003"
+    volumes:
+      - acquirer_data:/data
+    restart: unless-stopped
+
+  reconciler:
+    build: .
+    image: payrecon-backend:latest
+    container_name: payrecon-reconciler
+    command:
+      - "uvicorn"
+      - "services.reconciler.app:app"
+      - "--host"
+      - "0.0.0.0"
+      - "--port"
+      - "8004"
+      - "--workers"
+      - "1"
+    environment:
+      NODE_NAME: reconciler
+      APP_PORT: "8004"
+      DB_PATH: /data/reconciler.db
+      MODE: ${MODE:-resilient}
+    ports:
+      - "8004:8004"
+    volumes:
+      - recon_data:/data
+    restart: unless-stopped
+
+  chaos:
+    build: .
+    image: payrecon-backend:latest
+    container_name: payrecon-chaos
+    command:
+      - "uvicorn"
+      - "services.chaos.app:app"
+      - "--host"
+      - "0.0.0.0"
+      - "--port"
+      - "8100"
+      - "--workers"
+      - "1"
+    environment:
+      NODE_NAME: chaos
+      APP_PORT: "8100"
+      MODE: ${MODE:-resilient}
+    ports:
+      - "8100:8100"
+    restart: unless-stopped
+
+volumes:
+  switch_data:
+  issuer_data:
+  acquirer_data:
+  recon_data:
