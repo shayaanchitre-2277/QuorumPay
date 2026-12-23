@@ -158,6 +158,7 @@ class SwitchDispatcher:
         url = self._resolve_url(target, verb)
         headers = {
             "X-Source": "switch",
+            "X-Leg": side,
             "X-Client-Ref": client_ref,
             "X-Attempt": str(attempts + 1),
         }

@@ -10,9 +10,14 @@ services:
       APP_PORT: "8001"
       CONTROL_PORT: "9001"
       DB_PATH: /data/switch.db
+      CHAOS_PROXY_URL: http://chaos:8100
       ISSUER_URL: http://issuer:8002
       ACQUIRER_URL: http://acquirer:8003
       MODE: ${MODE:-resilient}
+    depends_on:
+      - chaos
+      - issuer
+      - acquirer
     ports:
       - "8001:8001"
       - "9001:9001"
