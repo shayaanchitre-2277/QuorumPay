@@ -48,7 +48,7 @@ class RuleCreateRequest(BaseModel):
     ]
     source: str | None = None
     target: str | None = None
-    verb: Literal["prepare", "commit", "abort", "any"] = "any"
+    verb: Literal["prepare", "commit", "abort", "apply", "any"] = "any"
     between: list[str] | None = None
     ms: int | None = Field(default=None, ge=0)
     times: int | None = Field(default=None, ge=1)

@@ -33,10 +33,18 @@ from common.models import (
     SeedResponse,
 )
 from services.bank import ledger
+from services.bank import naive as bank_naive
 
 
 class BankCrashPointRequest(BaseModel):
     point: Literal["after_commit_before_reply", "none"]
+
+
+class NaiveApplyRequest(BaseModel):
+    txn_id: str
+    side: Literal["DEBIT", "CREDIT"]
+    account_id: str
+    amount_paise: int
 
 
 def create_app(
@@ -54,7 +62,7 @@ def create_app(
     started_at = time.monotonic()
 
     conn_lock = threading.Lock()
-    state: dict[str, sqlite3.Connection | None] = {"conn": None}
+    state: dict[str, Any] = {"conn": None, "mode": resolved_mode}
     crash_lock = threading.Lock()
     crash_state: dict[str, str] = {"point": "none"}
 
@@ -65,14 +73,37 @@ def create_app(
                 return True
             return False
 
+    def _init_for_mode(conn: sqlite3.Connection, target_mode: str) -> None:
+        if target_mode == "naive":
+            bank_naive.init_bank_naive_db(conn)
+        else:
+            ledger.init_bank_db(conn)
+
     def get_conn() -> sqlite3.Connection:
         with conn_lock:
             conn = state["conn"]
             if conn is None:
                 conn = connect(resolved_db)
-                ledger.init_bank_db(conn)
+                _init_for_mode(conn, str(state["mode"]))
                 state["conn"] = conn
             return conn
+
+    def reset_db(target_mode: str) -> None:
+        with conn_lock:
+            conn = state["conn"]
+            if conn is not None:
+                conn.close()
+                state["conn"] = None
+            for suffix in ("", "-wal", "-shm"):
+                p = f"{resolved_db}{suffix}"
+                if os.path.exists(p):
+                    os.remove(p)
+            state["mode"] = target_mode
+            new_conn = connect(resolved_db)
+            _init_for_mode(new_conn, target_mode)
+            state["conn"] = new_conn
+        with crash_lock:
+            crash_state["point"] = "none"
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
@@ -102,7 +133,7 @@ def create_app(
             "service": "bank",
             "node": resolved_node,
             "role": resolved_role,
-            "mode": resolved_mode,
+            "mode": str(state["mode"]),
             "pid": os.getpid(),
             "uptime": round(time.monotonic() - started_at, 3),
         }
@@ -179,6 +210,48 @@ def create_app(
             node_name=resolved_node,
             node_role=resolved_role,
         )
+
+    @app.post(
+        "/internal/naive/apply",
+        tags=["SIMULATION ONLY"],
+        summary="SIMULATION ONLY: baseline naive apply endpoint without ops deduplication",
+    )
+    def internal_naive_apply(req: NaiveApplyRequest) -> dict[str, Any]:
+        result = bank_naive.apply_naive(
+            get_conn(),
+            txn_id=req.txn_id,
+            side=req.side,
+            account_id=req.account_id,
+            amount_paise=req.amount_paise,
+        )
+        if result.get("status") == "APPLIED" and consume_crashpoint(
+            "after_commit_before_reply"
+        ):
+            print(
+                f"[bank:{resolved_node}] CHAOS CRASH naive after_commit_before_reply "
+                f"txn_id={req.txn_id}",
+                flush=True,
+            )
+            sys.stdout.flush()
+            sys.stderr.flush()
+            os._exit(137)
+        return result
+
+    @app.post(
+        "/_admin/reset",
+        tags=["SIMULATION ONLY"],
+        summary="SIMULATION ONLY: wipe DB and re-initialize in naive or resilient mode",
+    )
+    def admin_reset(mode: Literal["naive", "resilient"] | None = None) -> dict[str, Any]:
+        target_mode = mode or str(state["mode"])
+        reset_db(target_mode)
+        return {
+            "simulation_only": True,
+            "node": resolved_node,
+            "role": resolved_role,
+            "mode": target_mode,
+            "reset": True,
+        }
 
     @app.post(
         "/_admin/seed",

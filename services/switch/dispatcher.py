@@ -41,6 +41,7 @@ class SwitchDispatcher:
         request_timeout: float = REQUEST_TIMEOUT_SECONDS,
         max_attempts: int = MAX_ATTEMPTS,
         crash_hook: Callable[[str], bool] | None = None,
+        enabled_check: Callable[[], bool] | None = None,
     ) -> None:
         self._get_conn = get_conn
         self._target_urls = {
@@ -56,6 +57,7 @@ class SwitchDispatcher:
         self._request_timeout = request_timeout
         self._max_attempts = max_attempts
         self._crash_hook = crash_hook
+        self._enabled_check = enabled_check
         self._task: asyncio.Task[None] | None = None
         self._stop_event = asyncio.Event()
         self._wake_event = asyncio.Event()
@@ -244,6 +246,13 @@ class SwitchDispatcher:
         async with httpx.AsyncClient(timeout=self._request_timeout) as own_client:
             client = self._external_client or own_client
             while not self._stop_event.is_set():
+                if self._enabled_check is not None and not self._enabled_check():
+                    self._wake_event.clear()
+                    try:
+                        await asyncio.wait_for(self._wake_event.wait(), timeout=0.1)
+                    except asyncio.TimeoutError:
+                        pass
+                    continue
                 try:
                     sent = await self.dispatch_once(client)
                     now = loop.time()

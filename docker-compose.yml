@@ -111,6 +111,8 @@ services:
       MODE: ${MODE:-resilient}
     ports:
       - "8100:8100"
+    volumes:
+      - ./bench/results:/app/bench/results:ro
     restart: unless-stopped
 
   tools:
@@ -133,6 +135,7 @@ services:
       RECON_DB_PATH: /data/recon/reconciler.db
     volumes:
       - .:/app:ro
+      - ./bench/results:/app/bench/results
       - switch_data:/data/switch
       - issuer_data:/data/issuer
       - acquirer_data:/data/acquirer

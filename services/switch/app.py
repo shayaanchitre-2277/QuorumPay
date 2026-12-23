@@ -23,7 +23,8 @@ from common.models import (
     PaymentResponse,
 )
 from services.switch import lifecycle
-from services.switch.dispatcher import SwitchDispatcher
+from services.switch import naive as switch_naive
+from services.switch.dispatcher import SwitchDispatcher, build_default_target_urls
 
 
 class ReconApplyRequest(BaseModel):
@@ -64,9 +65,21 @@ def create_app(
     started_at = time.monotonic()
 
     conn_lock = threading.Lock()
-    state: dict[str, sqlite3.Connection | None] = {"conn": None}
+    state: dict[str, Any] = {"conn": None, "mode": resolved_mode}
     crash_lock = threading.Lock()
     crash_state: dict[str, str] = {"point": "none"}
+    resolved_proxy = (
+        proxy_base_url
+        if proxy_base_url is not None
+        else (
+            os.environ.get("CHAOS_PROXY_URL")
+            or os.environ.get("INTER_SERVICE_BASE_URL")
+        )
+    )
+    resolved_targets = {
+        k: v.rstrip("/")
+        for k, v in (target_urls or build_default_target_urls()).items()
+    }
 
     def consume_crashpoint(expected: str) -> bool:
         with crash_lock:
@@ -75,21 +88,45 @@ def create_app(
                 return True
             return False
 
+    def _init_for_mode(conn: sqlite3.Connection, target_mode: str) -> None:
+        if target_mode == "naive":
+            switch_naive.init_switch_naive_db(conn)
+        else:
+            lifecycle.init_switch_db(conn)
+
     def get_conn() -> sqlite3.Connection:
         with conn_lock:
             conn = state["conn"]
             if conn is None:
                 conn = connect(resolved_db)
-                lifecycle.init_switch_db(conn)
+                _init_for_mode(conn, str(state["mode"]))
                 state["conn"] = conn
             return conn
 
+    def reset_db(target_mode: str) -> None:
+        with conn_lock:
+            conn = state["conn"]
+            if conn is not None:
+                conn.close()
+                state["conn"] = None
+            for suffix in ("", "-wal", "-shm"):
+                p = f"{resolved_db}{suffix}"
+                if os.path.exists(p):
+                    os.remove(p)
+            state["mode"] = target_mode
+            new_conn = connect(resolved_db)
+            _init_for_mode(new_conn, target_mode)
+            state["conn"] = new_conn
+        with crash_lock:
+            crash_state["point"] = "none"
+
     dispatcher = SwitchDispatcher(
         get_conn,
-        target_urls=target_urls,
-        proxy_base_url=proxy_base_url,
+        target_urls=resolved_targets,
+        proxy_base_url=resolved_proxy,
         http_client=http_client,
         crash_hook=consume_crashpoint,
+        enabled_check=lambda: str(state["mode"]) == "resilient",
     )
 
     @asynccontextmanager
@@ -126,17 +163,33 @@ def create_app(
             "status": "ok",
             "service": "switch",
             "node": resolved_node,
-            "mode": resolved_mode,
+            "mode": str(state["mode"]),
             "pid": os.getpid(),
             "uptime": round(time.monotonic() - started_at, 3),
         }
 
     @app.post("/payments", response_model=PaymentResponse, status_code=202)
-    def post_payments(
+    async def post_payments(
         req: PaymentRequest,
         response: Response,
         idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
     ) -> dict[str, Any]:
+        if str(state["mode"]) == "naive":
+            payment = await switch_naive.process_naive_payment(
+                get_conn(),
+                debit_node=req.debit_node,
+                debit_account=req.debit_account,
+                credit_node=req.credit_node,
+                credit_account=req.credit_account,
+                amount_paise=req.amount_paise,
+                client_id=req.client_id,
+                client_ref=req.client_ref or idempotency_key,
+                proxy_base_url=resolved_proxy,
+                target_urls=resolved_targets,
+            )
+            response.status_code = 200
+            return payment
+
         if not idempotency_key or not idempotency_key.strip():
             raise HTTPException(
                 status_code=422,
@@ -257,6 +310,23 @@ def create_app(
             )
         except lifecycle.NotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.post(
+        "/_admin/reset",
+        tags=["SIMULATION ONLY"],
+        summary="SIMULATION ONLY: wipe DB and re-initialize in naive or resilient mode",
+    )
+    def admin_reset(mode: Literal["naive", "resilient"] | None = None) -> dict[str, Any]:
+        target_mode = mode or str(state["mode"])
+        reset_db(target_mode)
+        if target_mode == "resilient":
+            dispatcher.wake()
+        return {
+            "simulation_only": True,
+            "node": resolved_node,
+            "mode": target_mode,
+            "reset": True,
+        }
 
     @app.post(
         "/_chaos/crashpoint",

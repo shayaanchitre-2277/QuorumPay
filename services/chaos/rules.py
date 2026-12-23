@@ -19,7 +19,7 @@ from common.db import utc_now_iso
 VALID_ACTIONS = frozenset(
     {"partition", "delay_response", "drop_request", "drop_response", "duplicate"}
 )
-VALID_VERBS = frozenset({"prepare", "commit", "abort", "any"})
+VALID_VERBS = frozenset({"prepare", "commit", "abort", "apply", "any"})
 
 
 def extract_verb(path: str) -> str:
@@ -27,7 +27,7 @@ def extract_verb(path: str) -> str:
     lowered = path.lower().strip("/")
     segments = [seg for seg in lowered.split("/") if seg]
     for seg in reversed(segments):
-        if seg in ("prepare", "commit", "abort"):
+        if seg in ("prepare", "commit", "abort", "apply"):
             return seg
     return "any"
 

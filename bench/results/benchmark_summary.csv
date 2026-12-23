@@ -1,0 +1,21 @@
+scenario,mode,seed,requests_sent,logical_requests,total_txns,confirmed_txns,pending_count,duplicate_debits,duplicate_credits,balance_discrepancy_paise,cross_ledger_imbalance_paise,lost_accepted_records,stranded_accepted,reconciliation_success_rate,correct_escalations,convergence_time_ms,accept_p50_ms,accept_p95_ms,settle_p50_ms,settle_p95_ms,throughput_tps,confirmed_tps,availability_pct,recovery_health_ms,recovery_backlog_ms,invariants_ok,notes
+S1,naive,1,600,600,600,510,0,0,0,0,0,0,0,,0,,833.43,1371.01,350.68,579.86,42.22,35.89,100.0,,,True,race_100x100_confirmed=10/10
+S1,resilient,1,600,600,600,510,0,0,0,0,0,0,0,,0,,80.66,178.26,1511.86,2457.93,23.76,20.2,100.0,,,True,race_100x100_confirmed=10/10
+S2,naive,1,50,1,50,50,0,249,249,4980000,0,0,0,,0,,1789.69,1949.41,1399.24,1514.85,24.39,24.39,100.0,,,False,50x_same_key + 5x_dup_apply
+S2,resilient,1,50,1,1,1,0,0,0,0,0,0,0,,0,,48.06,72.47,120.43,120.43,6.35,6.35,100.0,,,True,50x_same_key + 5x_dup_commit
+S3,naive,1,1,1,1,1,0,0,1,12000,12000,0,0,,0,,2295.78,2295.78,2284.43,2284.43,0.44,0.44,100.0,,,False,5000ms_delay_apply_2s_timeout
+S3,resilient,1,1,1,1,1,0,0,0,0,0,0,0,,0,,8.48,8.48,2406.79,2406.79,0.38,0.38,100.0,,,True,5000ms_delay_commit_2s_timeout
+S4,naive,1,10,10,10,0,0,0,0,26800,26800,0,10,,0,,1888.67,1902.59,1842.76,1859.49,0.31,0.0,100.0,,,False,30s_partition_switch_acquirer
+S4,resilient,1,10,10,10,0,0,0,0,0,0,0,0,1.0,0,570.92,34.31,42.28,31204.34,31269.0,0.33,0.0,100.0,,,True,30s_partition_switch_acquirer
+S5,naive,1,1,1,1,1,0,1,0,15000,15000,0,0,,0,,1803.01,1803.01,1793.67,1793.67,0.55,0.55,100.0,729.05,,False,issuer_os_exit_137_after_debit_commit
+S5,resilient,1,1,1,1,1,0,0,0,0,0,0,0,,0,45.28,9.99,9.99,1172.3,1172.3,0.7,0.7,100.0,732.82,1304.63,True,issuer_os_exit_137_after_debit_commit
+S6,naive,1,0,0,0,0,0,0,0,0,0,0,0,,0,,,,,,0.0,0.0,100.0,,,True,N/A: naive has no prepare/hold or reconciler
+S6,resilient,1,1,1,1,0,1,0,0,25000,25000,0,0,0.0,1,20544.38,8.59,8.59,,,0.0,0.0,100.0,,,True,intentional_split_escalated_to_manual_review
+MIXED,naive,1,60,57,60,40,0,14,7,123000,82400,0,20,,0,,920.54,2635.49,892.36,2620.55,2.19,1.46,95.0,724.64,,False,10%replay+5%drop_req/resp/delay3s+crash+15spart
+MIXED,resilient,1,60,57,57,34,0,0,0,0,0,0,0,1.0,0,30930.66,37.26,65.65,17486.35,52779.51,1.11,0.66,100.0,717.41,46744.43,True,10%replay+5%drop_req/resp/delay3s+crash+15spart
+MIXED,naive,2,60,54,60,40,0,13,5,97700,65700,0,20,,0,,964.12,2427.92,884.54,2304.52,2.13,1.42,96.67,726.98,,False,10%replay+5%drop_req/resp/delay3s+crash+15spart
+MIXED,resilient,2,60,54,54,26,0,0,0,0,0,0,0,1.0,0,31123.22,40.81,71.03,48849.32,49191.39,1.13,0.54,100.0,831.21,47076.07,True,10%replay+5%drop_req/resp/delay3s+crash+15spart
+MIXED,naive,3,60,55,60,40,0,10,9,141400,75200,0,20,,0,,1439.99,2428.66,1374.14,2359.63,2.38,1.58,98.33,716.62,,False,10%replay+5%drop_req/resp/delay3s+crash+15spart
+MIXED,resilient,3,60,55,55,28,0,0,0,0,0,0,0,,0,1894.66,47.22,73.95,20709.81,20924.98,2.68,1.37,100.0,826.65,17840.72,True,10%replay+5%drop_req/resp/delay3s+crash+15spart
+MIXED_MEDIAN,naive,"1,2,3",,,,,,13.0,7.0,123000.0,75200.0,0.0,20.0,,,,964.12,2428.66,892.36,2359.63,2.19,1.46,96.67,,,,"range dup_d=[10.0,14.0] bal_disc=[97700.0,141400.0]"
+MIXED_MEDIAN,resilient,"1,2,3",,,,,,0.0,0.0,0.0,0.0,0.0,0.0,,,30930.66,40.81,71.03,20709.81,49191.39,1.13,0.66,100.0,,,,"range dup_d=[0.0,0.0] bal_disc=[0.0,0.0]"
