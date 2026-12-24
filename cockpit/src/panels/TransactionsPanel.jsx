@@ -1,12 +1,12 @@
 import React, { useState } from 'react';
 import { api, formatINR, makeUuid, shortId } from '../api.js';
 
-const STATE_PILL = {
-  INITIATED: 'pill-muted',
-  PENDING: 'pill-amber',
-  CONFIRMED: 'pill-green',
-  FAILED: 'pill-red',
-  REVERSED: 'pill-purple',
+const STATE_CLS = {
+  INITIATED: 'st-muted',
+  PENDING: 'st-amber',
+  CONFIRMED: 'st-green',
+  FAILED: 'st-red',
+  REVERSED: 'st-muted',
 };
 
 const CUSTOMERS = Array.from({ length: 20 }, (_, i) => `cust-${String(i + 1).padStart(2, '0')}`);
@@ -47,8 +47,8 @@ export default function TransactionsPanel({ transactions, onRefresh, notify }) {
     <section className="panel">
       <div className="panel-header">
         <h2 className="panel-title">Transactions ({filtered.length})</h2>
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-          <label className="muted" style={{ fontSize: 12 }}>Role Filter:</label>
+        <div className="btn-row" style={{ alignItems: 'center' }}>
+          <label className="muted text-sm">Role Filter:</label>
           <select className="select" value={role} onChange={(e) => setRole(e.target.value)}>
             <option value="operator">Operator View (All)</option>
             <option value="customer">Customer View</option>
@@ -95,35 +95,48 @@ export default function TransactionsPanel({ transactions, onRefresh, notify }) {
           <tbody>
             {filtered.length === 0 ? (
               <tr>
-                <td colSpan={role === 'operator' ? 11 : 8} className="muted" style={{ textAlign: 'center', padding: 18 }}>
+                <td colSpan={role === 'operator' ? 11 : 8} className="empty-cell">
                   No transactions match the current filter.
                 </td>
               </tr>
             ) : (
               filtered.map((t) => {
                 const isSettled = t.state === 'CONFIRMED';
+                const needsReview = t.review_status === 'UNRESOLVED_MANUAL_REVIEW';
+                const rowCls = needsReview
+                  ? 'row-review'
+                  : t.state === 'PENDING'
+                  ? 'row-pending'
+                  : '';
                 return (
-                  <tr key={t.txn_id}>
+                  <tr key={t.txn_id} className={rowCls}>
                     <td className="mono" title={t.txn_id}>{shortId(t.txn_id)}</td>
                     <td className="mono muted">{t.client_ref || '—'}</td>
-                    <td><span className={`pill ${t.kind === 'REVERSAL' ? 'pill-purple' : 'pill-muted'}`}>{t.kind}</span></td>
+                    <td className={t.kind === 'REVERSAL' ? 'text-accent' : 'muted'}>{t.kind}</td>
                     <td className="mono">{t.debit_account} → {t.credit_account}</td>
-                    <td className="num mono">{formatINR(t.amount_paise)}</td>
-                    <td><span className={`pill ${STATE_PILL[t.state] || 'pill-muted'}`}>{t.state}</span></td>
+                    <td className="num tabular">{formatINR(t.amount_paise)}</td>
                     <td>
-                      <span className={`pill ${isSettled ? 'pill-green' : 'pill-muted'}`}>
+                      <span className={`status-text ${STATE_CLS[t.state] || 'st-muted'}`}>
+                        <span className="dot" aria-hidden="true" />
+                        {t.state}
+                      </span>
+                    </td>
+                    <td>
+                      <span className={`status-text ${isSettled ? 'st-green' : t.state === 'PENDING' ? 'st-amber' : 'st-muted'}`}>
+                        <span className="dot" aria-hidden="true" />
                         {isSettled ? 'SETTLED' : (t.state === 'PENDING' ? 'PENDING' : 'NO')}
                       </span>
                     </td>
                     {role === 'operator' && (
-                      <td className="mono">{t.decision || '—'}</td>
+                      <td>{t.decision || '—'}</td>
                     )}
                     {role === 'operator' && (
-                      <td className="mono">{t.debit_ack ?? 0} / {t.credit_ack ?? 0}</td>
+                      <td className="tabular">{t.debit_ack ?? 0} / {t.credit_ack ?? 0}</td>
                     )}
                     <td>
                       {t.review_status && t.review_status !== 'NONE' ? (
-                        <span className={`pill ${t.review_status === 'ACKNOWLEDGED' ? 'pill-green' : 'pill-red'}`}>
+                        <span className={`status-text ${t.review_status === 'ACKNOWLEDGED' ? 'st-green' : 'st-red'}`}>
+                          <span className="dot" aria-hidden="true" />
                           {t.review_status}
                         </span>
                       ) : (
@@ -134,7 +147,7 @@ export default function TransactionsPanel({ transactions, onRefresh, notify }) {
                       <td>
                         {t.state === 'CONFIRMED' && t.kind === 'PAYMENT' ? (
                           <button
-                            className="btn btn-sm"
+                            className="btn"
                             disabled={busyTxn === t.txn_id}
                             onClick={() => handleReverse(t.txn_id)}
                           >

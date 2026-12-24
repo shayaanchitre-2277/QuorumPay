@@ -28,9 +28,9 @@ export default function MetricsPanel() {
       <div className="panel-header">
         <div>
           <h2 className="panel-title">Naive vs. Resilient Evaluation Results (Real Measured Outputs)</h2>
-          <div className="muted" style={{ fontSize: 12 }}>
+          <div className="panel-subtitle">
             Loaded directly from committed <code>bench/results/benchmark_summary.csv</code> &amp; <code>benchmark_raw.json</code>.
-            {data?.raw?.generated_at && <> Generated: <span className="mono">{data.raw.generated_at}</span></>}
+            {data?.raw?.generated_at && <> Generated: <span className="tabular">{data.raw.generated_at}</span></>}
           </div>
         </div>
       </div>
@@ -38,19 +38,19 @@ export default function MetricsPanel() {
       {error && <div className="toast toast-err">Could not load benchmark results: {error}</div>}
 
       {mixedSummary && (
-        <div className="grid-2" style={{ marginBottom: 14 }}>
-          <div className="card" style={{ borderColor: 'rgba(34,197,94,0.4)' }}>
-            <strong style={{ color: '#4ade80' }}>Correctness Wins (MIXED 3-Seed Median)</strong>
-            <div className="mono" style={{ fontSize: 12.5, marginTop: 6 }}>
-              <div>Duplicate debits: <strong>{mixedSummary.resilient?.duplicate_debits?.median}</strong> vs naive <span style={{ color: '#fca5a5' }}>{mixedSummary.naive?.duplicate_debits?.median}</span> (range {mixedSummary.naive?.duplicate_debits?.min}–{mixedSummary.naive?.duplicate_debits?.max})</div>
-              <div>Duplicate credits: <strong>{mixedSummary.resilient?.duplicate_credits?.median}</strong> vs naive <span style={{ color: '#fca5a5' }}>{mixedSummary.naive?.duplicate_credits?.median}</span></div>
-              <div>Balance discrepancy: <strong>{formatINR(mixedSummary.resilient?.balance_discrepancy_paise?.median)}</strong> vs naive <span style={{ color: '#fca5a5' }}>{formatINR(mixedSummary.naive?.balance_discrepancy_paise?.median)}</span></div>
-              <div>Stranded accepted: <strong>{mixedSummary.resilient?.stranded_accepted?.median}</strong> vs naive <span style={{ color: '#fca5a5' }}>{mixedSummary.naive?.stranded_accepted?.median}</span></div>
+        <div className="grid-2" style={{ marginBottom: 18 }}>
+          <div className="summary-block summary-block-green">
+            <strong className="text-green">Correctness Wins (MIXED 3-Seed Median)</strong>
+            <div className="summary-lines">
+              <div>Duplicate debits: <strong>{mixedSummary.resilient?.duplicate_debits?.median}</strong> vs naive <span className="text-red">{mixedSummary.naive?.duplicate_debits?.median}</span> (range {mixedSummary.naive?.duplicate_debits?.min}–{mixedSummary.naive?.duplicate_debits?.max})</div>
+              <div>Duplicate credits: <strong>{mixedSummary.resilient?.duplicate_credits?.median}</strong> vs naive <span className="text-red">{mixedSummary.naive?.duplicate_credits?.median}</span></div>
+              <div>Balance discrepancy: <strong>{formatINR(mixedSummary.resilient?.balance_discrepancy_paise?.median)}</strong> vs naive <span className="text-red">{formatINR(mixedSummary.naive?.balance_discrepancy_paise?.median)}</span></div>
+              <div>Stranded accepted: <strong>{mixedSummary.resilient?.stranded_accepted?.median}</strong> vs naive <span className="text-red">{mixedSummary.naive?.stranded_accepted?.median}</span></div>
             </div>
           </div>
-          <div className="card" style={{ borderColor: 'rgba(245,158,11,0.4)' }}>
-            <strong style={{ color: '#fbbf24' }}>Honest Cost Trade-offs (Durable 2PC + Outbox)</strong>
-            <div className="mono" style={{ fontSize: 12.5, marginTop: 6 }}>
+          <div className="summary-block summary-block-amber">
+            <strong className="text-amber">Honest Cost Trade-offs (Durable 2PC + Outbox)</strong>
+            <div className="summary-lines">
               <div>Throughput TPS (MIXED): <strong>{mixedSummary.resilient?.throughput_tps?.median}</strong> vs naive {mixedSummary.naive?.throughput_tps?.median}</div>
               <div>Settle p50 (MIXED): <strong>{mixedSummary.resilient?.settle_p50_ms?.median} ms</strong> vs naive {mixedSummary.naive?.settle_p50_ms?.median} ms</div>
               <div>202 Accept p50 (MIXED): <strong>{mixedSummary.resilient?.accept_p50_ms?.median} ms</strong> vs naive {mixedSummary.naive?.accept_p50_ms?.median} ms</div>
@@ -61,10 +61,10 @@ export default function MetricsPanel() {
       )}
 
       {data?.charts?.length > 0 && (
-        <div className="grid-2" style={{ marginBottom: 14 }}>
+        <div className="grid-2" style={{ marginBottom: 18 }}>
           {data.charts.map((name) => (
-            <div key={name} className="card">
-              <div className="mono muted" style={{ fontSize: 11.5, marginBottom: 6 }}>{name}</div>
+            <div key={name} className="sub-section">
+              <div className="muted text-sm" style={{ marginBottom: 6 }}>{name}</div>
               <img className="chart-img" src={`/bench-charts/${name}`} alt={name} />
             </div>
           ))}
@@ -93,25 +93,31 @@ export default function MetricsPanel() {
           <tbody>
             {rows.map((r, idx) => (
               <tr key={`${r.scenario}-${r.mode}-${r.seed}-${idx}`}>
-                <td className="mono"><strong>{r.scenario}</strong></td>
-                <td><span className={`pill ${r.mode === 'resilient' ? 'pill-green' : 'pill-red'}`}>{r.mode}</span></td>
-                <td className="mono">{r.seed}</td>
-                <td className="num mono">{r.duplicate_debits} / {r.duplicate_credits}</td>
-                <td className="num mono">{r.balance_discrepancy_paise !== '' ? formatINR(r.balance_discrepancy_paise) : '—'}</td>
-                <td className="num mono">{r.cross_ledger_imbalance_paise !== '' ? formatINR(r.cross_ledger_imbalance_paise) : '—'}</td>
-                <td className="num mono">{r.stranded_accepted || '—'}</td>
-                <td className="num mono">{r.accept_p50_ms || '—'}</td>
-                <td className="num mono">{r.settle_p50_ms || '—'}</td>
-                <td className="num mono">{r.throughput_tps || '—'}</td>
-                <td className="num mono">{r.availability_pct || '—'}</td>
+                <td><strong>{r.scenario}</strong></td>
+                <td>
+                  <span className={`status-text ${r.mode === 'resilient' ? 'st-green' : 'st-red'}`}>
+                    <span className="dot" aria-hidden="true" />
+                    {r.mode}
+                  </span>
+                </td>
+                <td className="tabular">{r.seed}</td>
+                <td className="num tabular">{r.duplicate_debits} / {r.duplicate_credits}</td>
+                <td className="num tabular">{r.balance_discrepancy_paise !== '' ? formatINR(r.balance_discrepancy_paise) : '—'}</td>
+                <td className="num tabular">{r.cross_ledger_imbalance_paise !== '' ? formatINR(r.cross_ledger_imbalance_paise) : '—'}</td>
+                <td className="num tabular">{r.stranded_accepted || '—'}</td>
+                <td className="num tabular">{r.accept_p50_ms || '—'}</td>
+                <td className="num tabular">{r.settle_p50_ms || '—'}</td>
+                <td className="num tabular">{r.throughput_tps || '—'}</td>
+                <td className="num tabular">{r.availability_pct || '—'}</td>
                 <td>
                   {r.invariants_ok ? (
-                    <span className={`pill ${r.invariants_ok === 'True' ? 'pill-green' : 'pill-red'}`}>
+                    <span className={`status-text ${r.invariants_ok === 'True' ? 'st-green' : 'st-red'}`}>
+                      <span className="dot" aria-hidden="true" />
                       {r.invariants_ok}
                     </span>
                   ) : '—'}
                 </td>
-                <td className="muted" style={{ fontSize: 11.5 }}>{r.notes}</td>
+                <td className="muted text-sm">{r.notes}</td>
               </tr>
             ))}
           </tbody>

@@ -1,11 +1,11 @@
 import React from 'react';
 import { formatINR, shortId } from '../api.js';
 
-const OUTBOX_PILL = {
-  PENDING: 'pill-amber',
-  DONE: 'pill-green',
-  PARKED: 'pill-red',
-  CANCELLED: 'pill-muted',
+const OUTBOX_CLS = {
+  PENDING: 'st-amber',
+  DONE: 'st-green',
+  PARKED: 'st-red',
+  CANCELLED: 'st-muted',
 };
 
 export default function LedgersPanel({ issuerSnap, acquirerSnap, switchSnap }) {
@@ -31,61 +31,61 @@ export default function LedgersPanel({ issuerSnap, acquirerSnap, switchSnap }) {
     <section className="panel">
       <div className="panel-header">
         <h2 className="panel-title">Raw Ledgers, Outbox &amp; Cross-Ledger Diff</h2>
-        <span className="muted mono" style={{ fontSize: 12 }}>
-          Live snapshots from issuer.db, acquirer.db, switch.db
+        <span className="meta-note">
+          Live snapshots from <span className="mono">issuer.db</span>, <span className="mono">acquirer.db</span>, <span className="mono">switch.db</span>
         </span>
       </div>
 
-      <div className="diff-box" style={{ borderColor: netImbalance === 0 ? 'rgba(34,197,94,0.4)' : 'rgba(245,158,11,0.55)' }}>
+      <div className={`diff-box ${netImbalance !== 0 ? 'diff-box-warn' : ''}`}>
         <div>
           <div className="diff-stat-label">Issuer CLEARING</div>
-          <div className="diff-stat-val mono">{formatINR(issClr)}</div>
+          <div className="diff-stat-val tabular">{formatINR(issClr)}</div>
         </div>
         <div>
           <div className="diff-stat-label">Acquirer CLEARING</div>
-          <div className="diff-stat-val mono">{formatINR(acqClr)}</div>
+          <div className="diff-stat-val tabular">{formatINR(acqClr)}</div>
         </div>
         <div>
           <div className="diff-stat-label">Net Cross-Ledger Imbalance</div>
-          <div className="diff-stat-val mono" style={{ color: netImbalance === 0 ? '#4ade80' : '#fbbf24' }}>
+          <div className={`diff-stat-val tabular ${netImbalance === 0 ? 'text-green' : 'text-red'}`}>
             {formatINR(netImbalance)}
           </div>
         </div>
         <div>
           <div className="diff-stat-label">Outbox Queue</div>
-          <div style={{ display: 'flex', gap: 6, marginTop: 4, flexWrap: 'wrap' }}>
-            <span className="pill pill-amber">PENDING {outboxCounts.PENDING}</span>
-            <span className="pill pill-green">DONE {outboxCounts.DONE}</span>
-            <span className="pill pill-red">PARKED {outboxCounts.PARKED}</span>
-            <span className="pill pill-muted">CANCELLED {outboxCounts.CANCELLED}</span>
+          <div className="outbox-summary tabular">
+            <span className="status-text st-amber"><span className="dot" aria-hidden="true" />PENDING {outboxCounts.PENDING}</span>
+            <span className="status-text st-green"><span className="dot" aria-hidden="true" />DONE {outboxCounts.DONE}</span>
+            <span className="status-text st-red"><span className="dot" aria-hidden="true" />PARKED {outboxCounts.PARKED}</span>
+            <span className="status-text st-muted"><span className="dot" aria-hidden="true" />CANCELLED {outboxCounts.CANCELLED}</span>
           </div>
         </div>
       </div>
 
       <div className="grid-3">
-        <div className="card">
-          <div className="card-title-row">
-            <strong>issuer.db — Accounts</strong>
-            <span className="mono muted" style={{ fontSize: 11 }}>
+        <div className="sub-section">
+          <div className="sub-section-header">
+            <strong className="sub-title"><span className="mono">issuer.db</span> — Accounts</strong>
+            <span className="tabular muted text-sm">
               Σ={formatINR(issuerSnap?.ledger_sum_paise ?? 0)}
             </span>
           </div>
-          <div className="scroll-box" style={{ maxHeight: 220, marginBottom: 10 }}>
+          <div className="table-wrap scroll-box" style={{ maxHeight: 220, marginBottom: 14 }}>
             <table>
               <thead><tr><th>Account</th><th className="num">Balance</th><th className="num">Held</th></tr></thead>
               <tbody>
                 {issAccts.map((a) => (
                   <tr key={a.account_id}>
                     <td className="mono">{a.account_id}</td>
-                    <td className="num mono">{formatINR(a.balance_paise)}</td>
-                    <td className="num mono muted">{formatINR(a.held_paise)}</td>
+                    <td className="num tabular">{formatINR(a.balance_paise)}</td>
+                    <td className="num tabular muted">{formatINR(a.held_paise)}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
-          <strong style={{ fontSize: 12.5 }}>Recent Ledger Entries (max 80)</strong>
-          <div className="scroll-box" style={{ maxHeight: 220, marginTop: 6 }}>
+          <div className="sub-title" style={{ marginBottom: 6 }}>Recent Ledger Entries (max 80)</div>
+          <div className="table-wrap scroll-box" style={{ maxHeight: 220 }}>
             <table>
               <thead><tr><th>txn</th><th>Account</th><th className="num">Amount</th></tr></thead>
               <tbody>
@@ -93,7 +93,7 @@ export default function LedgersPanel({ issuerSnap, acquirerSnap, switchSnap }) {
                   <tr key={e.entry_id}>
                     <td className="mono muted">{shortId(e.txn_id)}</td>
                     <td className="mono">{e.account_id}</td>
-                    <td className="num mono" style={{ color: e.amount_paise < 0 ? '#fca5a5' : '#86efac' }}>
+                    <td className={`num tabular ${e.amount_paise < 0 ? 'text-red' : 'text-green'}`}>
                       {formatINR(e.amount_paise)}
                     </td>
                   </tr>
@@ -103,29 +103,29 @@ export default function LedgersPanel({ issuerSnap, acquirerSnap, switchSnap }) {
           </div>
         </div>
 
-        <div className="card">
-          <div className="card-title-row">
-            <strong>acquirer.db — Accounts</strong>
-            <span className="mono muted" style={{ fontSize: 11 }}>
+        <div className="sub-section">
+          <div className="sub-section-header">
+            <strong className="sub-title"><span className="mono">acquirer.db</span> — Accounts</strong>
+            <span className="tabular muted text-sm">
               Σ={formatINR(acquirerSnap?.ledger_sum_paise ?? 0)}
             </span>
           </div>
-          <div className="scroll-box" style={{ maxHeight: 220, marginBottom: 10 }}>
+          <div className="table-wrap scroll-box" style={{ maxHeight: 220, marginBottom: 14 }}>
             <table>
               <thead><tr><th>Account</th><th className="num">Balance</th><th className="num">Held</th></tr></thead>
               <tbody>
                 {acqAccts.map((a) => (
                   <tr key={a.account_id}>
                     <td className="mono">{a.account_id}</td>
-                    <td className="num mono">{formatINR(a.balance_paise)}</td>
-                    <td className="num mono muted">{formatINR(a.held_paise)}</td>
+                    <td className="num tabular">{formatINR(a.balance_paise)}</td>
+                    <td className="num tabular muted">{formatINR(a.held_paise)}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
-          <strong style={{ fontSize: 12.5 }}>Recent Ledger Entries (max 80)</strong>
-          <div className="scroll-box" style={{ maxHeight: 220, marginTop: 6 }}>
+          <div className="sub-title" style={{ marginBottom: 6 }}>Recent Ledger Entries (max 80)</div>
+          <div className="table-wrap scroll-box" style={{ maxHeight: 220 }}>
             <table>
               <thead><tr><th>txn</th><th>Account</th><th className="num">Amount</th></tr></thead>
               <tbody>
@@ -133,7 +133,7 @@ export default function LedgersPanel({ issuerSnap, acquirerSnap, switchSnap }) {
                   <tr key={e.entry_id}>
                     <td className="mono muted">{shortId(e.txn_id)}</td>
                     <td className="mono">{e.account_id}</td>
-                    <td className="num mono" style={{ color: e.amount_paise < 0 ? '#fca5a5' : '#86efac' }}>
+                    <td className={`num tabular ${e.amount_paise < 0 ? 'text-red' : 'text-green'}`}>
                       {formatINR(e.amount_paise)}
                     </td>
                   </tr>
@@ -143,25 +143,34 @@ export default function LedgersPanel({ issuerSnap, acquirerSnap, switchSnap }) {
           </div>
         </div>
 
-        <div className="card">
-          <div className="card-title-row">
-            <strong>switch.db — Outbox Queue</strong>
-            <span className="mono muted" style={{ fontSize: 11 }}>recent 80</span>
+        <div className="sub-section">
+          <div className="sub-section-header">
+            <strong className="sub-title"><span className="mono">switch.db</span> — Outbox Queue</strong>
+            <span className="muted text-sm">recent 80</span>
           </div>
-          <div className="scroll-box" style={{ maxHeight: 470 }}>
+          <div className="table-wrap scroll-box" style={{ maxHeight: 480 }}>
             <table>
               <thead><tr><th>txn</th><th>Target</th><th>Verb</th><th>Status</th><th className="num">Try</th></tr></thead>
               <tbody>
                 {outbox.length === 0 ? (
-                  <tr><td colSpan={5} className="muted" style={{ textAlign: 'center', padding: 14 }}>Outbox empty.</td></tr>
+                  <tr><td colSpan={5} className="empty-cell">Outbox empty.</td></tr>
                 ) : (
                   outbox.map((o) => (
-                    <tr key={o.id} title={o.last_error || ''}>
+                    <tr
+                      key={o.id}
+                      title={o.last_error || ''}
+                      className={o.status === 'PENDING' ? 'row-pending' : o.status === 'PARKED' ? 'row-review' : ''}
+                    >
                       <td className="mono muted">{shortId(o.txn_id)}</td>
-                      <td className="mono">{o.target}</td>
-                      <td className="mono">{o.verb}</td>
-                      <td><span className={`pill ${OUTBOX_PILL[o.status] || 'pill-muted'}`}>{o.status}</span></td>
-                      <td className="num mono">{o.attempts}</td>
+                      <td>{o.target}</td>
+                      <td>{o.verb}</td>
+                      <td>
+                        <span className={`status-text ${OUTBOX_CLS[o.status] || 'st-muted'}`}>
+                          <span className="dot" aria-hidden="true" />
+                          {o.status}
+                        </span>
+                      </td>
+                      <td className="num tabular">{o.attempts}</td>
                     </tr>
                   ))
                 )}

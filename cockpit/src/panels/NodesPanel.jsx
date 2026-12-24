@@ -30,15 +30,15 @@ export default function NodesPanel({
     const sup = supStatus[nodeKey];
     const h = nodeHealth[nodeKey];
     if (sup && sup.running === false) {
-      return { text: 'CRASHED', cls: 'pill-red' };
+      return { text: 'CRASHED', cls: 'st-red' };
     }
     if (!h) {
-      return { text: 'CRASHED', cls: 'pill-red' };
+      return { text: 'CRASHED', cls: 'st-red' };
     }
     if (isPartitioned(nodeKey)) {
-      return { text: 'PARTITIONED', cls: 'pill-amber' };
+      return { text: 'PARTITIONED', cls: 'st-amber' };
     }
-    return { text: 'ONLINE', cls: 'pill-green' };
+    return { text: 'ONLINE', cls: 'st-green' };
   };
 
   const handleKill = async (nodeKey) => {
@@ -74,12 +74,12 @@ export default function NodesPanel({
     <section className="panel">
       <div className="panel-header">
         <h2 className="panel-title">Cluster Nodes &amp; Live Invariants</h2>
-        <span className="muted mono" style={{ fontSize: 12 }}>
+        <span className="meta-note tabular">
           1 process = 1 SQLite WAL DB
         </span>
       </div>
 
-      <div className="grid-4">
+      <div className="nodes-strip">
         {NODE_META.map((meta) => {
           const badge = getBadge(meta.key);
           const sup = supStatus[meta.key];
@@ -87,32 +87,39 @@ export default function NodesPanel({
           const pid = sup?.pid ?? h?.pid ?? '—';
           const isRunning = sup ? sup.running : Boolean(h);
           return (
-            <div key={meta.key} className="card">
-              <div className="card-title-row">
+            <div key={meta.key} className="node-cell">
+              <div className="node-cell-top">
                 <div>
-                  <strong style={{ fontSize: 15 }}>{meta.label}</strong>
-                  <div className="muted" style={{ fontSize: 11.5 }}>{meta.role}</div>
+                  <div className="node-name">{meta.label}</div>
+                  <div className="node-role">{meta.role}</div>
                 </div>
-                <span className={`pill ${badge.cls}`}>{badge.text}</span>
+                <span className={`status-text ${badge.cls}`}>
+                  <span className="dot" aria-hidden="true" />
+                  {badge.text}
+                </span>
               </div>
-              <div className="mono muted" style={{ fontSize: 12, marginBottom: 10 }}>
-                <div>DB: <span style={{ color: '#e6edf7' }}>{meta.db}</span></div>
-                <div>PID: <span style={{ color: '#e6edf7' }}>{pid}</span> | Mode: <span style={{ color: '#7dd3fc' }}>{h?.mode ?? '—'}</span></div>
+              <div className="node-meta">
+                <div>DB: <span className="mono node-val">{meta.db}</span></div>
+                <div className="tabular">
+                  PID: <span className="mono node-val">{pid}</span> | Mode: <span className="node-val">{h?.mode ?? '—'}</span>
+                </div>
                 {sup && sup.last_exit_code !== null && sup.last_exit_code !== undefined && (
-                  <div>Last exit: <span style={{ color: '#fca5a5' }}>{sup.last_exit_code}</span></div>
+                  <div className="tabular">
+                    Last exit: <span className="text-red">{sup.last_exit_code}</span>
+                  </div>
                 )}
               </div>
               {meta.supervised ? (
-                <div style={{ display: 'flex', gap: 8 }}>
+                <div className="node-actions">
                   <button
-                    className="btn btn-danger btn-sm"
+                    className="btn btn-danger"
                     disabled={!isRunning || busyNode === meta.key}
                     onClick={() => handleKill(meta.key)}
                   >
                     Kill (SIGKILL)
                   </button>
                   <button
-                    className="btn btn-success btn-sm"
+                    className="btn"
                     disabled={isRunning || busyNode === meta.key}
                     onClick={() => handleStart(meta.key)}
                   >
@@ -120,7 +127,7 @@ export default function NodesPanel({
                   </button>
                 </div>
               ) : (
-                <div className="muted" style={{ fontSize: 11.5 }}>
+                <div className="muted text-sm">
                   Stateless verifier via chaos proxy
                 </div>
               )}
@@ -131,45 +138,49 @@ export default function NodesPanel({
 
       <div className="inv-banner">
         <div>
-          <strong style={{ fontSize: 12.5, letterSpacing: '0.03em', textTransform: 'uppercase' }}>
-            Invariants &amp; Audit Chains:{' '}
-          </strong>
+          <span className="inv-label">Invariants &amp; Audit Chains: </span>
           {!invariants ? (
-            <span className="pill pill-muted">Loading…</span>
+            <span className="muted text-sm">Loading…</span>
           ) : invariants.partial ? (
-            <span className="pill pill-amber">
+            <span className="inv-overall-warn">
               PARTIAL ({(invariants.unreachable_nodes || []).join(', ')} down)
             </span>
           ) : invariants.ok ? (
-            <span className="pill pill-green">ALL OK</span>
+            <span className="inv-overall-ok">ALL OK</span>
           ) : (
-            <span className="pill pill-red">ATTENTION / IMBALANCE</span>
+            <span className="inv-overall-fail">ATTENTION / IMBALANCE</span>
           )}
         </div>
 
         {invData && (
           <div className="inv-chips">
-            <span className={`pill ${invData.I1?.ok ? 'pill-green' : 'pill-red'}`}>
+            <span className={`inv-item ${invData.I1?.ok ? 'inv-item-pass' : 'inv-item-fail'}`}>
+              {invData.I1?.ok && <span className="dot inv-mark" aria-hidden="true" />}
               I1 Sum=0: {invData.I1?.ok ? 'PASS' : 'FAIL'}
             </span>
-            <span className={`pill ${invData.I2?.ok ? 'pill-green' : 'pill-red'}`}>
+            <span className={`inv-item ${invData.I2?.ok ? 'inv-item-pass' : 'inv-item-fail'}`}>
+              {invData.I2?.ok && <span className="dot inv-mark" aria-hidden="true" />}
               I2 Balances: {invData.I2?.ok ? 'PASS' : 'FAIL'}
             </span>
-            <span className={`pill ${invData.I3?.ok ? 'pill-green' : 'pill-red'}`}>
+            <span className={`inv-item ${invData.I3?.ok ? 'inv-item-pass' : 'inv-item-fail'}`}>
+              {invData.I3?.ok && <span className="dot inv-mark" aria-hidden="true" />}
               I3 Holds≥0: {invData.I3?.ok ? 'PASS' : 'FAIL'}
             </span>
-            <span className={`pill ${invData.I4?.ok ? 'pill-green' : 'pill-amber'}`}>
+            <span className={`inv-item ${invData.I4?.ok ? 'inv-item-pass' : 'inv-item-fail'}`}>
+              {invData.I4?.ok && <span className="dot inv-mark" aria-hidden="true" />}
               I4 Clearing Δ: {formatINR(invData.I4?.imbalance)}
             </span>
-            <span className={`pill ${invData.I5?.ok ? 'pill-green' : 'pill-red'}`}>
+            <span className={`inv-item ${invData.I5?.ok ? 'inv-item-pass' : 'inv-item-fail'}`}>
+              {invData.I5?.ok && <span className="dot inv-mark" aria-hidden="true" />}
               I5 Effects: {invData.I5?.ok ? 'PASS' : 'FAIL'}
             </span>
             {['switch', 'issuer', 'acquirer'].map((n) => (
               <span
                 key={n}
-                className={`pill ${chains[n]?.valid ? 'pill-green' : 'pill-red'}`}
+                className={`inv-item ${chains[n]?.valid ? 'inv-item-pass' : 'inv-item-fail'}`}
                 title={chains[n]?.head_hash || ''}
               >
+                {chains[n]?.valid && <span className="dot inv-mark" aria-hidden="true" />}
                 Chain {n}: {chains[n]?.valid ? `OK (${chains[n]?.count ?? 0})` : 'BROKEN'}
               </span>
             ))}

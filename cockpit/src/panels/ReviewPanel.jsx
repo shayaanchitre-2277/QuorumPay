@@ -34,12 +34,12 @@ export default function ReviewPanel({ discrepancies, runs, onRefresh, notify }) 
           <h2 className="panel-title">
             Manual Review Queue ({unresolvedCount} unresolved / {items.length} total)
           </h2>
-          <div className="muted" style={{ fontSize: 12 }}>
+          <div className="panel-subtitle">
             Escalated only — no money moved automatically. Human verification requires external bank evidence.
           </div>
         </div>
         <button
-          className="btn btn-success"
+          className="btn btn-accent"
           onClick={async () => {
             try {
               const res = await api.runReconcile(0);
@@ -55,42 +55,49 @@ export default function ReviewPanel({ discrepancies, runs, onRefresh, notify }) 
       </div>
 
       {items.length === 0 ? (
-        <div className="card muted">No discrepancies recorded yet.</div>
+        <div className="muted text-base" style={{ padding: '8px 0' }}>No discrepancies recorded yet.</div>
       ) : (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+        <div className="review-list">
           {items.map((d) => {
-            const pillCls =
+            const stCls =
               d.status === 'UNRESOLVED_MANUAL_REVIEW'
-                ? 'pill-red'
+                ? 'st-red'
                 : d.status === 'AUTO_RESOLVED' || d.status === 'ACKNOWLEDGED'
-                ? 'pill-green'
-                : 'pill-amber';
+                ? 'st-green'
+                : 'st-amber';
+            const unresolved = d.status === 'UNRESOLVED_MANUAL_REVIEW';
             return (
-              <div key={d.id} className="card">
-                <div className="card-title-row">
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                    <span className={`pill ${pillCls}`}>{d.status}</span>
+              <div
+                key={d.id}
+                className={unresolved ? 'review-item review-item-unresolved' : 'review-item'}
+              >
+                <div className="review-top">
+                  <div className="review-meta">
+                    <span className={`status-text ${stCls}`}>
+                      <span className="dot" aria-hidden="true" />
+                      {d.status}
+                    </span>
                     <strong>{d.category}</strong>
-                    <span className="mono muted" style={{ fontSize: 12 }}>txn: {d.txn_id}</span>
+                    <span className="muted text-sm">txn: <span className="mono">{d.txn_id}</span></span>
                   </div>
                   <button
-                    className="btn btn-sm"
+                    className="btn"
                     onClick={() => setExpanded((p) => ({ ...p, [d.id]: !p[d.id] }))}
                   >
                     {expanded[d.id] ? 'Hide Evidence' : 'Inspect Evidence'}
                   </button>
                 </div>
-                <div style={{ fontSize: 13, marginBottom: 6 }}>{d.explanation}</div>
+                <div className="text-base" style={{ marginBottom: 6 }}>{d.explanation}</div>
                 {d.note && (
-                  <div className="mono" style={{ fontSize: 12, color: '#86efac', marginBottom: 6 }}>
+                  <div className="review-note">
                     Operator note: {d.note}
                   </div>
                 )}
                 {expanded[d.id] && (
                   <pre className="json-box">{JSON.stringify(d.evidence, null, 2)}</pre>
                 )}
-                {d.status === 'UNRESOLVED_MANUAL_REVIEW' && (
-                  <div style={{ display: 'flex', gap: 8, marginTop: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+                {unresolved && (
+                  <div className="review-actions">
                     <input
                       className="input"
                       style={{ flex: 1, minWidth: 240 }}
@@ -99,7 +106,7 @@ export default function ReviewPanel({ discrepancies, runs, onRefresh, notify }) 
                       onChange={(e) => setNotes((p) => ({ ...p, [d.id]: e.target.value }))}
                     />
                     <button
-                      className="btn btn-primary btn-sm"
+                      className="btn"
                       disabled={busyId === d.id}
                       onClick={() => handleAck(d.id)}
                     >
@@ -114,9 +121,11 @@ export default function ReviewPanel({ discrepancies, runs, onRefresh, notify }) 
       )}
 
       {runs && runs.length > 0 && (
-        <div className="card" style={{ marginTop: 14 }}>
-          <strong style={{ fontSize: 13 }}>Recent Reconciliation Runs</strong>
-          <div className="table-wrap" style={{ marginTop: 8 }}>
+        <div className="sub-section" style={{ marginTop: 18 }}>
+          <div className="sub-section-header">
+            <strong className="sub-title">Recent Reconciliation Runs</strong>
+          </div>
+          <div className="table-wrap">
             <table>
               <thead>
                 <tr><th>Started</th><th>Partial</th><th className="num">Scanned</th><th className="num">Auto</th><th className="num">Escalated</th></tr>
@@ -124,11 +133,16 @@ export default function ReviewPanel({ discrepancies, runs, onRefresh, notify }) 
               <tbody>
                 {runs.slice(0, 8).map((r) => (
                   <tr key={r.run_id}>
-                    <td className="mono muted">{String(r.started_at || '').slice(11, 19)}</td>
-                    <td><span className={`pill ${r.partial ? 'pill-amber' : 'pill-green'}`}>{r.partial ? 'PARTIAL' : 'FULL'}</span></td>
-                    <td className="num mono">{r.scanned}</td>
-                    <td className="num mono">{r.auto_actions}</td>
-                    <td className="num mono">{r.escalated}</td>
+                    <td className="tabular muted">{String(r.started_at || '').slice(11, 19)}</td>
+                    <td>
+                      <span className={`status-text ${r.partial ? 'st-amber' : 'st-green'}`}>
+                        <span className="dot" aria-hidden="true" />
+                        {r.partial ? 'PARTIAL' : 'FULL'}
+                      </span>
+                    </td>
+                    <td className="num tabular">{r.scanned}</td>
+                    <td className="num tabular">{r.auto_actions}</td>
+                    <td className="num tabular">{r.escalated}</td>
                   </tr>
                 ))}
               </tbody>

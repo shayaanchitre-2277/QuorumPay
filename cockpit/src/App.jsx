@@ -101,13 +101,13 @@ export default function App() {
           </p>
         </div>
         <div className="topbar-controls">
-          <span className="mono muted" style={{ fontSize: 11.5 }}>
+          <span className="tabular muted text-sm">
             {lastUpdated ? `Updated ${lastUpdated}` : 'Loading…'}
           </span>
           <button className="btn" onClick={() => setPolling((p) => !p)}>
             {polling ? 'Pause Polling' : 'Resume Polling'}
           </button>
-          <button className="btn btn-primary" onClick={refresh}>
+          <button className="btn" onClick={refresh}>
             Refresh
           </button>
         </div>
@@ -116,7 +116,7 @@ export default function App() {
       {toast && (
         <div className={`toast ${toast.kind === 'err' ? 'toast-err' : toast.kind === 'ok' ? 'toast-ok' : ''}`}>
           <span>{toast.message}</span>
-          <button className="btn btn-sm" onClick={() => setToast(null)}>Dismiss</button>
+          <button className="btn" onClick={() => setToast(null)}>Dismiss</button>
         </div>
       )}
 
@@ -138,7 +138,7 @@ export default function App() {
           >
             {t.label}
             {t.id === 'review' && unresolvedCount > 0 && (
-              <span className="pill pill-red">{unresolvedCount}</span>
+              <span className="tab-count">{unresolvedCount}</span>
             )}
           </button>
         ))}

@@ -200,16 +200,19 @@ export default function ChaosPanel({ rules, events, onRefresh, notify }) {
     <section className="panel">
       <div className="panel-header">
         <h2 className="panel-title">5-Minute Judge Demo Controls (SIMULATION ONLY)</h2>
-        <span className="pill pill-amber">Fault Proxy: chaos:8100</span>
+        <span className="status-text st-amber">
+          <span className="dot" aria-hidden="true" />
+          Fault Proxy: chaos:8100
+        </span>
       </div>
 
       <div className="action-grid">
         <div className="action-card">
           <div>
             <strong>1. Seed Fresh Data</strong>
-            <div><small>Wipe all DBs to resilient mode, clear chaos, seed 20 customers + 5 merchants + CLEARING.</small></div>
+            <small>Wipe all DBs to resilient mode, clear chaos, seed 20 customers + 5 merchants + CLEARING.</small>
           </div>
-          <button className="btn btn-primary" disabled={busy !== null} onClick={handleSeedFresh}>
+          <button className="btn" disabled={busy !== null} onClick={handleSeedFresh}>
             {busy === 'seed' ? 'Seeding…' : 'Seed Fresh Data'}
           </button>
         </div>
@@ -217,9 +220,9 @@ export default function ChaosPanel({ rules, events, onRefresh, notify }) {
         <div className="action-card">
           <div>
             <strong>2. Run Concurrent Load</strong>
-            <div><small>Fire 25 simultaneous payments across seeded customers &amp; merchants.</small></div>
+            <small>Fire 25 simultaneous payments across seeded customers &amp; merchants.</small>
           </div>
-          <button className="btn btn-primary" disabled={busy !== null} onClick={handleConcurrentLoad}>
+          <button className="btn" disabled={busy !== null} onClick={handleConcurrentLoad}>
             {busy === 'load' ? 'Sending…' : 'Run Concurrent Load (25 txns)'}
           </button>
         </div>
@@ -227,9 +230,9 @@ export default function ChaosPanel({ rules, events, onRefresh, notify }) {
         <div className="action-card">
           <div>
             <strong>3. Delay Ack 5s (S3)</strong>
-            <div><small>Add 5000ms delay on acquirer commit (2s timeout) + send payment.</small></div>
+            <small>Add 5000ms delay on acquirer commit (2s timeout) + send payment.</small>
           </div>
-          <button className="btn btn-warn" disabled={busy !== null} onClick={handleDelayAck}>
+          <button className="btn" disabled={busy !== null} onClick={handleDelayAck}>
             {busy === 'delay' ? 'Sending…' : 'Delay Ack 5s + Send Payment'}
           </button>
         </div>
@@ -237,9 +240,9 @@ export default function ChaosPanel({ rules, events, onRefresh, notify }) {
         <div className="action-card">
           <div>
             <strong>4. Replay Storm (S2)</strong>
-            <div><small>Resend last payment’s exact Idempotency-Key 5x simultaneously.</small></div>
+            <small>Resend last payment’s exact Idempotency-Key 5x simultaneously.</small>
           </div>
-          <button className="btn btn-warn" disabled={busy !== null} onClick={handleReplayLast}>
+          <button className="btn" disabled={busy !== null} onClick={handleReplayLast}>
             {busy === 'replay' ? 'Replaying…' : 'Replay Last Payment (5x)'}
           </button>
         </div>
@@ -247,13 +250,13 @@ export default function ChaosPanel({ rules, events, onRefresh, notify }) {
         <div className="action-card">
           <div>
             <strong>5. Partition Merchant Bank (S4)</strong>
-            <div><small>Cut switch ↔ acquirer for 25s &amp; submit 3 payments, or heal immediately.</small></div>
+            <small>Cut switch ↔ acquirer for 25s &amp; submit 3 payments, or heal immediately.</small>
           </div>
-          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-            <button className="btn btn-danger btn-sm" disabled={busy !== null} onClick={handlePartition}>
+          <div className="btn-row">
+            <button className="btn btn-danger" disabled={busy !== null} onClick={handlePartition}>
               Partition (25s)
             </button>
-            <button className="btn btn-success btn-sm" disabled={busy !== null} onClick={handleHeal}>
+            <button className="btn" disabled={busy !== null} onClick={handleHeal}>
               Heal All Faults
             </button>
           </div>
@@ -262,13 +265,13 @@ export default function ChaosPanel({ rules, events, onRefresh, notify }) {
         <div className="action-card">
           <div>
             <strong>6. Crash After Debit (S5)</strong>
-            <div><small>Arm os._exit(137) on issuer right after debit commit, then restart.</small></div>
+            <small>Arm os._exit(137) on issuer right after debit commit, then restart.</small>
           </div>
-          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-            <button className="btn btn-danger btn-sm" disabled={busy !== null} onClick={handleCrashDebit}>
+          <div className="btn-row">
+            <button className="btn btn-danger" disabled={busy !== null} onClick={handleCrashDebit}>
               Arm Crash &amp; Send
             </button>
-            <button className="btn btn-success btn-sm" disabled={busy !== null} onClick={handleRestartIssuer}>
+            <button className="btn" disabled={busy !== null} onClick={handleRestartIssuer}>
               Restart Issuer
             </button>
           </div>
@@ -277,9 +280,9 @@ export default function ChaosPanel({ rules, events, onRefresh, notify }) {
         <div className="action-card">
           <div>
             <strong>7. Run Reconciliation</strong>
-            <div><small>Bank-first snapshots → auto-repair parked outbox &amp; confirm 2-scan escalations.</small></div>
+            <small>Bank-first snapshots → auto-repair parked outbox &amp; confirm 2-scan escalations.</small>
           </div>
-          <button className="btn btn-success" disabled={busy !== null} onClick={handleReconcile}>
+          <button className="btn btn-accent" disabled={busy !== null} onClick={handleReconcile}>
             {busy === 'recon' ? 'Running…' : 'Run Reconciliation'}
           </button>
         </div>
@@ -287,7 +290,7 @@ export default function ChaosPanel({ rules, events, onRefresh, notify }) {
         <div className="action-card">
           <div>
             <strong>8. Split Outcome (S6)</strong>
-            <div><small>Block issuer commit, force-abort hold, reconcile → flags Review Queue honestly.</small></div>
+            <small>Block issuer commit, force-abort hold, reconcile → flags Review Queue honestly.</small>
           </div>
           <button className="btn btn-danger" disabled={busy !== null} onClick={handleSplitOutcome}>
             {busy === 's6' ? 'Triggering…' : 'Trigger Split Outcome (S6)'}
@@ -296,34 +299,39 @@ export default function ChaosPanel({ rules, events, onRefresh, notify }) {
       </div>
 
       <div className="grid-2">
-        <div className="card">
-          <div className="card-title-row">
-            <strong>Active Chaos Rules ({rules.length})</strong>
-            <button className="btn btn-sm" onClick={handleHeal}>Clear</button>
+        <div className="sub-section">
+          <div className="sub-section-header">
+            <strong className="sub-title">Active Chaos Rules ({rules.length})</strong>
+            <button className="btn" onClick={handleHeal}>Clear</button>
           </div>
           {rules.length === 0 ? (
-            <div className="muted" style={{ fontSize: 12 }}>No active fault rules (transparent pass-through).</div>
+            <div className="muted text-sm">No active fault rules (transparent pass-through).</div>
           ) : (
             <div className="table-wrap">
               <table>
                 <thead>
-                  <tr><th>ID</th><th>Action</th><th>Match</th><th>Remaining</th><th>Hits</th></tr>
+                  <tr><th>ID</th><th>Action</th><th>Match</th><th>Remaining</th><th className="num">Hits</th></tr>
                 </thead>
                 <tbody>
                   {rules.map((r) => (
                     <tr key={r.id}>
                       <td className="mono">{r.id}</td>
-                      <td><span className="pill pill-red">{r.action}</span></td>
-                      <td className="mono" style={{ fontSize: 11.5 }}>
+                      <td>
+                        <span className="status-text st-red">
+                          <span className="dot" aria-hidden="true" />
+                          {r.action}
+                        </span>
+                      </td>
+                      <td className="mono text-sm">
                         {r.between ? r.between.join(' ↔ ') : `${r.source || '*'} → ${r.target || '*'} (${r.verb})`}
                         {r.ms ? ` ${r.ms}ms` : ''}
                         {r.times ? ` ${r.times}x` : ''}
                       </td>
-                      <td className="mono">
+                      <td className="tabular text-sm">
                         {r.count !== null && r.count !== undefined ? `${r.count} hits` : ''}
                         {r.remaining_ttl_s !== null && r.remaining_ttl_s !== undefined ? ` ${r.remaining_ttl_s}s` : ''}
                       </td>
-                      <td className="num mono">{r.hits}</td>
+                      <td className="num tabular">{r.hits}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -332,11 +340,11 @@ export default function ChaosPanel({ rules, events, onRefresh, notify }) {
           )}
         </div>
 
-        <div className="card">
-          <div className="card-title-row">
-            <strong>Fault Event Ring Buffer ({events.length})</strong>
+        <div className="sub-section">
+          <div className="sub-section-header">
+            <strong className="sub-title">Fault Event Ring Buffer ({events.length})</strong>
             <button
-              className="btn btn-sm"
+              className="btn"
               onClick={async () => {
                 await api.clearEvents();
                 await onRefresh();
@@ -347,24 +355,31 @@ export default function ChaosPanel({ rules, events, onRefresh, notify }) {
           </div>
           <div className="scroll-box">
             {events.length === 0 ? (
-              <div className="muted" style={{ fontSize: 12 }}>No faults injected yet.</div>
+              <div className="muted text-sm">No faults injected yet.</div>
             ) : (
-              <table style={{ fontSize: 11.5 }}>
-                <thead>
-                  <tr><th>Time</th><th>Action</th><th>Route</th><th>Verb</th><th>Ref</th></tr>
-                </thead>
-                <tbody>
-                  {[...events].reverse().slice(0, 40).map((e, idx) => (
-                    <tr key={`${e.ts}-${idx}`}>
-                      <td className="mono muted">{String(e.ts).slice(11, 19)}</td>
-                      <td><span className="pill pill-amber">{e.action}</span></td>
-                      <td className="mono">{e.source} → {e.target}</td>
-                      <td className="mono">{e.verb}</td>
-                      <td className="mono muted">{e.client_ref || '—'}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+              <div className="table-wrap">
+                <table className="text-sm">
+                  <thead>
+                    <tr><th>Time</th><th>Action</th><th>Route</th><th>Verb</th><th>Ref</th></tr>
+                  </thead>
+                  <tbody>
+                    {[...events].reverse().slice(0, 40).map((e, idx) => (
+                      <tr key={`${e.ts}-${idx}`}>
+                        <td className="tabular muted">{String(e.ts).slice(11, 19)}</td>
+                        <td>
+                          <span className="status-text st-amber">
+                            <span className="dot" aria-hidden="true" />
+                            {e.action}
+                          </span>
+                        </td>
+                        <td>{e.source} → {e.target}</td>
+                        <td>{e.verb}</td>
+                        <td className="mono muted">{e.client_ref || '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             )}
           </div>
         </div>
